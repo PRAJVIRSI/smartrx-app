@@ -404,17 +404,20 @@ if st.session_state.app_mode == "Data Entry":
             if not all([
                 val_doc, val_lic, val_phone, val_addr, val_fax, val_drug,
                 val_sig_short, val_sig_trans, val_p_qty, val_tx_qty, val_days,
-                val_tot, val_ref_rem, val_qty_rem, val_w_date, val_s_date, val_e_date,
+                val_tot, val_w_date, val_s_date, val_e_date,
             ]):
                 missing_or_zero = True
-                error_message = "All fields (except Interval and Refills) must be filled."
+                error_message = "All required fields (except Interval, Refills, Refills Remaining, and Qty Remaining) must be filled."
             else:
                 try:
                     num_p_qty = float(val_p_qty)
                     num_tx_qty = float(val_tx_qty)
                     num_days = float(val_days)
                     num_tot = float(val_tot)
-                    num_qty_rem = float(val_qty_rem)
+
+                    num_qty_rem = float(val_qty_rem) if val_qty_rem else 0.0
+                    if val_ref_rem:
+                        float(val_ref_rem)
 
                     if num_p_qty <= 0 or num_tx_qty <= 0 or num_days <= 0 or num_tot <= 0 or num_qty_rem < 0:
                         missing_or_zero = True
