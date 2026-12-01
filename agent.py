@@ -5,8 +5,8 @@ from google.genai import types
 from google.genai.errors import APIError
 from db import get_patient_medication_history
 
-PRIMARY_MODEL = "gemini-2.5-flash"
-FALLBACK_MODEL = "gemini-2.5-flash-lite"
+PRIMARY_MODEL = "gemini-3.8-flash"
+FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 
 def _is_transient_error(exc: APIError) -> bool:
