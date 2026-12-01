@@ -3,8 +3,9 @@ import time
 from PIL import Image
 import streamlit as st
 from google import genai
+from google.genai.errors import APIError
 
-from agent import run_dv_triage_agent
+from agent import call_gemini_with_fallback, run_dv_triage_agent
 from db import (
     create_dispensation,
     get_recent_audit_rows,
@@ -123,19 +124,11 @@ def translate_sig_shorthand(shorthand_text: str) -> str:
     Return ONLY the final translated instruction text as a plain string, with no extra quotes, formatting, or explanation.
     """
 
-    max_retries = 3
-    for attempt in range(max_retries):
-        try:
-            response = client.models.generate_content(
-                model="gemini-3.8-flash",
-                contents=[prompt],
-            )
-            return (response.text or "").strip()
-        except Exception as e:
-            if ("503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e)) and attempt < max_retries - 1:
-                time.sleep(2 ** attempt)
-                continue
-            return str(shorthand_text)
+    try:
+        response = call_gemini_with_fallback(client=client, contents=[prompt])
+        return (response.text or "").strip()
+    except APIError:
+        return str(shorthand_text)
 
 
 def handle_sig_change():
@@ -265,24 +258,19 @@ if st.session_state.app_mode == "Data Entry":
                 Return ONLY valid raw JSON without any markdown formatting or backticks.
                 """
 
-                max_retries = 3
                 success = False
                 raw_response_text = ""
-                for attempt in range(max_retries):
-                    try:
-                        response = client.models.generate_content(
-                            model="gemini-3.8-flash",
-                            contents=[image_to_process, prompt],
-                        )
-                        raw_response_text = (response.text or "").strip()
-                        success = True
-                        break
-                    except Exception as e:
-                        if ("503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e)) and attempt < max_retries - 1:
-                            time.sleep(2 ** attempt)
-                            continue
-                        st.error(f"API Error: {e}")
-                        break
+                try:
+                    response = call_gemini_with_fallback(
+                        client=client,
+                        contents=[image_to_process, prompt],
+                    )
+                    raw_response_text = (response.text or "").strip()
+                    success = True
+                except APIError as e:
+                    st.warning("AI service is temporarily busy after retries. Please try again in a few seconds.")
+                except Exception as e:
+                    st.error(f"Unexpected error: {e}")
 
                 if success:
                     st.session_state.raw_ai_response = raw_response_text
@@ -638,6 +626,8 @@ elif st.session_state.app_mode == "Data Verification":
                                 fhir_json=agent_res.get("fhir_json", ""),
                             )
                         st.rerun()
+                    except APIError:
+                        st.warning("AI Triage Agent is temporarily busy after retries. Please try again in a few seconds.")
                     except Exception as agent_err:
                         st.error(f"AI Triage Agent failed: {agent_err}")
 
@@ -699,8 +689,8 @@ elif st.session_state.app_mode == "Data Verification":
                             Return ONLY valid raw JSON without markdown backticks.
                             """
                             try:
-                                audit_res = client.models.generate_content(
-                                    model="gemini-3.8-flash",
+                                audit_res = call_gemini_with_fallback(
+                                    client=client,
                                     contents=[active_packet["image"], audit_prompt],
                                 )
                                 audit_text = (audit_res.text or "").strip()

@@ -1,7 +1,53 @@
 import json
+import time
 from google import genai
 from google.genai import types
+from google.genai.errors import APIError
 from db import get_patient_medication_history
+
+PRIMARY_MODEL = "gemini-2.5-flash"
+FALLBACK_MODEL = "gemini-2.5-flash-lite"
+
+
+def _call_model_with_retry(client, model_name, contents, config=None, max_retries=3):
+    for attempt in range(max_retries):
+        try:
+            return client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+        except APIError as exc:
+            is_transient = exc.code in (429, 503) or any(
+                tag in str(exc) for tag in ("503", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED")
+            )
+            if not is_transient or attempt == max_retries - 1:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def call_gemini_with_fallback(client, contents, config=None, max_retries=3):
+    try:
+        return _call_model_with_retry(
+            client=client,
+            model_name=PRIMARY_MODEL,
+            contents=contents,
+            config=config,
+            max_retries=max_retries,
+        )
+    except APIError as exc:
+        is_transient = exc.code in (429, 503) or any(
+            tag in str(exc) for tag in ("503", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED")
+        )
+        if not is_transient:
+            raise
+        return _call_model_with_retry(
+            client=client,
+            model_name=FALLBACK_MODEL,
+            contents=contents,
+            config=config,
+            max_retries=max_retries,
+        )
 
 
 def check_patient_dispense_history(patient_name: str, drug_name: str) -> dict:
@@ -135,8 +181,8 @@ def run_dv_triage_agent(
 
     contents = [image_obj, prompt] if image_obj is not None else [prompt]
 
-    response = client.models.generate_content(
-        model="gemini-3.8-flash",
+    response = call_gemini_with_fallback(
+        client=client,
         contents=contents,
         config=types.GenerateContentConfig(
             tools=[
@@ -150,7 +196,6 @@ def run_dv_triage_agent(
 
     triage_text = (response.text or "").strip()
 
-    # Also produce a clean deterministic FHIR JSON string for logging/display
     try:
         tx_q = float(str(rx_data.get("tx_quantity", 0)).strip())
     except ValueError:
