@@ -5,7 +5,7 @@ import streamlit as st
 from google import genai
 from google.genai.errors import APIError
 
-from agent import call_gemini_with_fallback, run_dv_triage_agent
+from agent import _is_transient_error, call_gemini_with_fallback, run_dv_triage_agent
 from db import (
     create_dispensation,
     get_recent_audit_rows,
@@ -268,7 +268,10 @@ if st.session_state.app_mode == "Data Entry":
                     raw_response_text = (response.text or "").strip()
                     success = True
                 except APIError as e:
-                    st.warning("AI service is temporarily busy after retries. Please try again in a few seconds.")
+                    if _is_transient_error(e):
+                        st.warning("AI service is temporarily busy after retries. Please try again in a few seconds.")
+                    else:
+                        st.error(f"Gemini API Error: {e}")
                 except Exception as e:
                     st.error(f"Unexpected error: {e}")
 
@@ -626,8 +629,11 @@ elif st.session_state.app_mode == "Data Verification":
                                 fhir_json=agent_res.get("fhir_json", ""),
                             )
                         st.rerun()
-                    except APIError:
-                        st.warning("AI Triage Agent is temporarily busy after retries. Please try again in a few seconds.")
+                    except APIError as agent_api_err:
+                        if _is_transient_error(agent_api_err):
+                            st.warning("AI Triage Agent is temporarily busy after retries. Please try again in a few seconds.")
+                        else:
+                            st.error(f"Gemini API Error in AI Triage Agent: {agent_api_err}")
                     except Exception as agent_err:
                         st.error(f"AI Triage Agent failed: {agent_err}")
 

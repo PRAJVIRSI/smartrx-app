@@ -9,6 +9,17 @@ PRIMARY_MODEL = "gemini-2.5-flash"
 FALLBACK_MODEL = "gemini-2.5-flash-lite"
 
 
+def _is_transient_error(exc: APIError) -> bool:
+    code = getattr(exc, "code", None)
+    if code in (429, 503):
+        return True
+    msg = str(exc)
+    return any(
+        token in msg
+        for token in ("503", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED", "high demand")
+    )
+
+
 def _call_model_with_retry(client, model_name, contents, config=None, max_retries=3):
     for attempt in range(max_retries):
         try:
@@ -18,10 +29,7 @@ def _call_model_with_retry(client, model_name, contents, config=None, max_retrie
                 config=config,
             )
         except APIError as exc:
-            is_transient = exc.code in (429, 503) or any(
-                tag in str(exc) for tag in ("503", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED")
-            )
-            if not is_transient or attempt == max_retries - 1:
+            if not _is_transient_error(exc) or attempt == max_retries - 1:
                 raise
             time.sleep(2 ** attempt)
 
@@ -36,10 +44,7 @@ def call_gemini_with_fallback(client, contents, config=None, max_retries=3):
             max_retries=max_retries,
         )
     except APIError as exc:
-        is_transient = exc.code in (429, 503) or any(
-            tag in str(exc) for tag in ("503", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED")
-        )
-        if not is_transient:
+        if not _is_transient_error(exc):
             raise
         return _call_model_with_retry(
             client=client,
