@@ -136,7 +136,7 @@ def run_dv_triage_agent(
     contents = [image_obj, prompt] if image_obj is not None else [prompt]
 
     response = client.models.generate_content(
-        model="gemini-3-flash-preview",
+        model="gemini-3.8-flash",
         contents=contents,
         config=types.GenerateContentConfig(
             tools=[

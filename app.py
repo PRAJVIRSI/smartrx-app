@@ -127,7 +127,7 @@ def translate_sig_shorthand(shorthand_text: str) -> str:
     for attempt in range(max_retries):
         try:
             response = client.models.generate_content(
-                model="gemini-3-flash-preview",
+                model="gemini-3.8-flash",
                 contents=[prompt],
             )
             return (response.text or "").strip()
@@ -271,7 +271,7 @@ if st.session_state.app_mode == "Data Entry":
                 for attempt in range(max_retries):
                     try:
                         response = client.models.generate_content(
-                            model="gemini-3-flash-preview",
+                            model="gemini-3.8-flash",
                             contents=[image_to_process, prompt],
                         )
                         raw_response_text = (response.text or "").strip()
@@ -700,7 +700,7 @@ elif st.session_state.app_mode == "Data Verification":
                             """
                             try:
                                 audit_res = client.models.generate_content(
-                                    model="gemini-3-flash-preview",
+                                    model="gemini-3.8-flash",
                                     contents=[active_packet["image"], audit_prompt],
                                 )
                                 audit_text = (audit_res.text or "").strip()
