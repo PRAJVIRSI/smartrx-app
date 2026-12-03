@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from google import genai
 from google.genai import types
@@ -151,13 +152,20 @@ def generate_fhir_medication_dispense(
     }
 
 
+def _strip_fhir_from_brief(text: str) -> str:
+    cleaned = re.sub(r"```(?:json)?\s*\{[\s\S]*?\"MedicationDispense\"[\s\S]*?\}\s*```", "", text, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\{\s*\"resourceType\"\s*:\s*\"MedicationDispense\"[\s\S]*?\n\s*\}", "", cleaned)
+    cleaned = re.sub(r"(?im)^.*(?:Draft FHIR|FHIR JSON|MedicationDispense).*$\n?", "", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
 def run_dv_triage_agent(
     api_key: str,
     patient_dict: dict,
     rx_data: dict,
     image_obj=None,
 ) -> dict:
-    """Runs the AI Triage Agent using PostgreSQL history lookup, deterministic Python checks, and FHIR drafting."""
+    """Runs the AI Triage Agent using PostgreSQL history lookup and deterministic Python checks."""
     client = genai.Client(api_key=api_key)
     prescriber = rx_data.get("prescriber") or {}
 
@@ -168,7 +176,8 @@ def run_dv_triage_agent(
     Use your tools to:
     1. Check patient medication history via `check_patient_dispense_history`.
     2. Validate quantities and day-supply rules via `verify_clinical_math_and_caps`.
-    3. Generate a draft HL7 FHIR MedicationDispense resource via `generate_fhir_medication_dispense`.
+
+    Do NOT output JSON, FHIR resources, or code blocks.
 
     Patient Info:
     {json.dumps(patient_dict, indent=2)}
@@ -178,7 +187,7 @@ def run_dv_triage_agent(
 
     Prescriber Name: {prescriber.get("doctor_name", "")}
 
-    After calling tools, provide a concise, structured Pharmacist Triage Brief covering:
+    After calling tools, provide a concise, pharmacist-friendly Triage Brief covering:
     - Deterministic & History Findings
     - Recommended Pharmacist Focus Areas (or "No critical rule blockers detected")
     """
@@ -192,13 +201,12 @@ def run_dv_triage_agent(
             tools=[
                 check_patient_dispense_history,
                 verify_clinical_math_and_caps,
-                generate_fhir_medication_dispense,
             ],
             temperature=0.2,
         ),
     )
 
-    triage_text = (response.text or "").strip()
+    triage_text = _strip_fhir_from_brief((response.text or "").strip())
 
     try:
         tx_q = float(str(rx_data.get("tx_quantity", 0)).strip())
