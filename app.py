@@ -60,6 +60,31 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+
+@st.cache_resource
+def init_db_cached() -> tuple[bool, str]:
+    try:
+        init_db()
+        return True, ""
+    except Exception as db_err:
+        return False, str(db_err)
+
+
+def prepare_image_for_vision(img: Image.Image | None, max_side: int = 1280) -> Image.Image | None:
+    if img is None:
+        return None
+    processed = img.copy()
+    if processed.mode not in ("RGB", "L"):
+        processed = processed.convert("RGB")
+    width, height = processed.size
+    largest_side = max(width, height)
+    if largest_side > max_side:
+        scale = max_side / float(largest_side)
+        new_size = (max(1, int(width * scale)), max(1, int(height * scale)))
+        processed = processed.resize(new_size, Image.Resampling.LANCZOS)
+    return processed
+
+
 # -----------------------------------------------------------------
 # 2. SECRETS, DB INIT & STATE INITIALIZATION
 # -----------------------------------------------------------------
@@ -68,12 +93,9 @@ if not GEMINI_API_KEY:
     st.error("Missing GEMINI_API_KEY in .streamlit/secrets.toml or Streamlit Cloud Secrets.")
     st.stop()
 
-try:
-    init_db()
-    db_ready = True
-except Exception as db_err:
-    db_ready = False
-    st.warning(f"PostgreSQL connection issue (check DATABASE_URL): {db_err}")
+db_ready, db_err_msg = init_db_cached()
+if not db_ready:
+    st.warning(f"PostgreSQL connection issue (check DATABASE_URL): {db_err_msg}")
 
 if "app_mode" not in st.session_state:
     st.session_state.app_mode = "Data Entry"
@@ -93,6 +115,9 @@ if "dispense_queue" not in st.session_state:
 if "uploaded_image_obj" not in st.session_state:
     st.session_state.uploaded_image_obj = None
 
+if "uploaded_image_name" not in st.session_state:
+    st.session_state.uploaded_image_name = None
+
 if "return_notes" not in st.session_state:
     st.session_state.return_notes = ""
 
@@ -102,7 +127,13 @@ if "assistant_flagged_fields" not in st.session_state:
 if "audit_notification" not in st.session_state:
     st.session_state.audit_notification = None
 
-client = genai.Client(api_key=GEMINI_API_KEY)
+
+@st.cache_resource
+def get_gemini_client(api_key: str) -> genai.Client:
+    return genai.Client(api_key=api_key)
+
+
+client = get_gemini_client(GEMINI_API_KEY)
 
 # -----------------------------------------------------------------
 # 3. HELPER FUNCTIONS & CLINICAL LOGIC
@@ -215,9 +246,13 @@ if st.session_state.app_mode == "Data Entry":
 
         extract_clicked = False
         if uploaded_file is not None:
-            image = Image.open(uploaded_file)
-            st.session_state.uploaded_image_obj = image
-            st.image(image, caption="Active Script View (Page 1 of 1)", use_container_width=True)
+            if (
+                st.session_state.uploaded_image_obj is None
+                or st.session_state.uploaded_image_name != uploaded_file.name
+            ):
+                st.session_state.uploaded_image_obj = Image.open(uploaded_file)
+                st.session_state.uploaded_image_name = uploaded_file.name
+            st.image(st.session_state.uploaded_image_obj, caption="Active Script View (Page 1 of 1)", use_container_width=True)
             extract_clicked = st.button("🚀 AI Parse & Intelligent Translate", type="primary", use_container_width=True)
         elif st.session_state.uploaded_image_obj is not None:
             st.image(st.session_state.uploaded_image_obj, caption="Active Script View (Cached)", use_container_width=True)
@@ -225,11 +260,7 @@ if st.session_state.app_mode == "Data Entry":
         else:
             st.info("Upload a prescription image to load document view and trigger intelligent extraction.")
 
-        image_to_process = (
-            Image.open(uploaded_file)
-            if uploaded_file is not None
-            else st.session_state.uploaded_image_obj
-        )
+        image_to_process = prepare_image_for_vision(st.session_state.uploaded_image_obj, max_side=1280)
 
         if extract_clicked and image_to_process is not None:
             with st.spinner("AI parsing script, enforcing 100-day supply caps, and calculating quantities..."):
@@ -488,7 +519,6 @@ if st.session_state.app_mode == "Data Entry":
                 st.session_state.assistant_flagged_fields = []
                 st.session_state.audit_notification = None
                 st.success("Prescription committed and transferred to Data Verification (DV) Queue.")
-                time.sleep(0.5)
                 st.session_state.app_mode = "Data Verification"
                 st.rerun()
 
@@ -612,14 +642,14 @@ elif st.session_state.app_mode == "Data Verification":
             st.markdown("---")
             st.markdown("##### AI Triage Agent & Pharmacist Authorization")
 
-            if st.button("🧠 Run AI Triage Agent (History + Rules + FHIR)", use_container_width=True, key="run_agent_btn"):
-                with st.spinner("Agent checking Postgres history, clinical math, and drafting FHIR..."):
+            if st.button("🧠 Run AI Triage Agent (History + Rules)", use_container_width=True, key="run_agent_btn"):
+                with st.spinner("Agent checking Postgres history, clinical math, and preparing triage brief..."):
                     try:
                         agent_res = run_dv_triage_agent(
                             api_key=GEMINI_API_KEY,
                             patient_dict=pat,
                             rx_data=rx,
-                            image_obj=active_packet.get("image"),
+                            image_obj=None,
                         )
                         st.session_state.dispense_queue[selected_queue_idx]["agent_output"] = agent_res
                         if db_ready:
@@ -663,12 +693,12 @@ elif st.session_state.app_mode == "Data Verification":
                     st.success("Prescription authorized and advanced to Clinical Verification queue!")
                     st.session_state.audit_notification = None
                     st.session_state.dispense_queue.pop(selected_queue_idx)
-                    time.sleep(0.5)
                     st.rerun()
 
             with btn_col2:
                 if st.button("🤖 Auto-Verify", type="secondary", use_container_width=True, key="auto_dv_btn"):
-                    if active_packet["image"] is None:
+                    vision_img = prepare_image_for_vision(active_packet.get("image"), max_side=1280)
+                    if vision_img is None:
                         st.session_state.audit_notification = ("warning", "Source image missing for auto-audit.")
                         st.rerun()
                     else:
@@ -699,7 +729,7 @@ elif st.session_state.app_mode == "Data Verification":
                             try:
                                 audit_res = call_gemini_with_fallback(
                                     client=client,
-                                    contents=[active_packet["image"], audit_prompt],
+                                    contents=[vision_img, audit_prompt],
                                 )
                                 audit_text = (audit_res.text or "").strip()
                                 if audit_text.startswith("```json"):
@@ -765,7 +795,6 @@ elif st.session_state.app_mode == "Data Verification":
 
                         st.session_state.dispense_queue.pop(selected_queue_idx)
                         st.warning("Prescription declined and returned to Data Entry queue with flagged fields highlighted.")
-                        time.sleep(0.5)
                         st.session_state.app_mode = "Data Entry"
                         st.rerun()
 
