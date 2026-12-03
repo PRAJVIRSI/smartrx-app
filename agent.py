@@ -229,7 +229,7 @@ def run_dv_triage_agent(
     )
 
     triage_text = _strip_fhir_from_brief((response.text or "").strip())
-    
+
     fhir_obj = generate_fhir_medication_dispense(
         patient_name=patient_name,
         drug_name=drug_name,
