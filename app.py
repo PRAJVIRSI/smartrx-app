@@ -642,9 +642,8 @@ elif st.session_state.app_mode == "Data Verification":
 
             agent_out = active_packet.get("agent_output")
             if agent_out:
-                with st.expander("🧠 AI Triage Brief & Draft FHIR JSON", expanded=True):
+                with st.expander("🧠 AI Triage Brief", expanded=True):
                     st.markdown(agent_out.get("triage_brief", ""))
-                    st.code(agent_out.get("fhir_json", "{}"), language="json")
 
             decline_reason = st.text_input("Decline Reason / Correction Notes (Required if declining)", key="rph_decline_notes")
 

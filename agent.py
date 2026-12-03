@@ -181,7 +181,6 @@ def run_dv_triage_agent(
     After calling tools, provide a concise, structured Pharmacist Triage Brief covering:
     - Deterministic & History Findings
     - Recommended Pharmacist Focus Areas (or "No critical rule blockers detected")
-    - Draft FHIR JSON (include the generated MedicationDispense JSON cleanly)
     """
 
     contents = [image_obj, prompt] if image_obj is not None else [prompt]
