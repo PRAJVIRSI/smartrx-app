@@ -76,8 +76,8 @@ def _call_model_with_retry(
     model_name: str,
     contents,
     config=None,
-    max_retries: int = 1,
-    backoff_sec: float = 0.25,
+    max_retries: int = 3,
+    base_backoff: float = 0.4,
 ):
     last_err: Exception | None = None
     for attempt in range(max_retries + 1):
@@ -89,14 +89,14 @@ def _call_model_with_retry(
             )
         except APIError as exc:
             code = getattr(exc, "code", None)
-            if code in (400, 401, 403, 404) or not _is_transient_error(exc):
+            if code in (401, 403, 404) or (code == 400 and "DEADLINE" not in str(exc).upper() and not _is_transient_error(exc)):
                 raise
             last_err = exc
         except Exception as exc:
             last_err = exc
 
         if attempt < max_retries:
-            time.sleep(backoff_sec * (attempt + 1))
+            time.sleep(min(1.5, base_backoff * (2 ** attempt)))
 
     if last_err is not None:
         raise last_err
@@ -106,7 +106,7 @@ def call_gemini_with_fallback(
     client: genai.Client,
     contents,
     config=None,
-    max_retries: int = 1,
+    max_retries: int = 3,
     use_cache: bool = True,
     prefer_fast_model: bool = False,
 ):
@@ -131,14 +131,14 @@ def call_gemini_with_fallback(
         )
     except APIError as exc:
         code = getattr(exc, "code", None)
-        if code in (400, 401, 403, 404) or not _is_transient_error(exc):
+        if code in (401, 403, 404):
             raise
         resp = _call_model_with_retry(
             client=client,
             model_name=second_model,
             contents=contents,
             config=cfg,
-            max_retries=0,
+            max_retries=max_retries,
         )
     except Exception:
         resp = _call_model_with_retry(
@@ -146,7 +146,7 @@ def call_gemini_with_fallback(
             model_name=second_model,
             contents=contents,
             config=cfg,
-            max_retries=0,
+            max_retries=max_retries,
         )
 
     if cache_key and resp is not None:
@@ -258,11 +258,8 @@ def run_dv_triage_agent(
     rx_data: dict,
     image_obj=None,
 ) -> dict:
-    """Runs fast single-pass AI Triage after checking Postgres history and deterministic rules."""
-    client = genai.Client(
-        api_key=api_key,
-        http_options=types.HttpOptions(timeout=4500),
-    )
+    """Runs single-pass AI Triage after checking Postgres history and deterministic rules."""
+    client = genai.Client(api_key=api_key)
     prescriber = rx_data.get("prescriber") or {}
 
     patient_name = str(patient_dict.get("name", "Unknown")).strip()
@@ -310,7 +307,7 @@ def run_dv_triage_agent(
         client=client,
         contents=[prompt],
         config=_fast_config(max_output_tokens=320, temperature=0.1),
-        max_retries=1,
+        max_retries=3,
         prefer_fast_model=True,
     )
 
@@ -412,7 +409,7 @@ def run_auto_verify_audit(
             response_mime_type="application/json",
             temperature=0.1,
         ),
-        max_retries=1,
+        max_retries=3,
         prefer_fast_model=True,
     )
 

@@ -5,7 +5,6 @@ import time
 from PIL import Image
 import streamlit as st
 from google import genai
-from google.genai import types
 from google.genai.errors import APIError
 
 from agent import (
@@ -152,10 +151,7 @@ if "parse_cache" not in st.session_state:
 
 @st.cache_resource
 def get_gemini_client(api_key: str) -> genai.Client:
-    return genai.Client(
-        api_key=api_key,
-        http_options=types.HttpOptions(timeout=4500),
-    )
+    return genai.Client(api_key=api_key)
 
 
 client = get_gemini_client(GEMINI_API_KEY)
@@ -179,7 +175,7 @@ def translate_sig_shorthand(shorthand_text: str) -> str:
             client=client,
             contents=[prompt],
             config=_fast_config(max_output_tokens=120, temperature=0.1),
-            max_retries=1,
+            max_retries=2,
             prefer_fast_model=True,
         )
         return (response.text or "").strip()
@@ -332,7 +328,7 @@ if st.session_state.app_mode == "Data Entry":
                                 response_mime_type="application/json",
                                 temperature=0.1,
                             ),
-                            max_retries=1,
+                            max_retries=3,
                             prefer_fast_model=True,
                         )
                         raw_response_text = (response.text or "").strip()
