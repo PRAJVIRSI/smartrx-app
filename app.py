@@ -1,11 +1,20 @@
+import hashlib
+import io
 import json
 import time
 from PIL import Image
 import streamlit as st
 from google import genai
+from google.genai import types
 from google.genai.errors import APIError
 
-from agent import _is_transient_error, call_gemini_with_fallback, run_dv_triage_agent
+from agent import (
+    _fast_config,
+    _is_transient_error,
+    call_gemini_with_fallback,
+    run_auto_verify_audit,
+    run_dv_triage_agent,
+)
 from db import (
     create_dispensation,
     get_recent_audit_rows,
@@ -70,19 +79,29 @@ def init_db_cached() -> tuple[bool, str]:
         return False, str(db_err)
 
 
-def prepare_image_for_vision(img: Image.Image | None, max_side: int = 1280) -> Image.Image | None:
+@st.cache_data(show_spinner=False)
+def _prepare_jpeg_cached(raw_bytes: bytes, max_side: int = 1024, quality: int = 78) -> bytes:
+    with Image.open(io.BytesIO(raw_bytes)) as img:
+        processed = img.convert("RGB")
+        width, height = processed.size
+        largest_side = max(width, height)
+        if largest_side > max_side:
+            scale = max_side / float(largest_side)
+            new_size = (max(1, int(width * scale)), max(1, int(height * scale)))
+            processed = processed.resize(new_size, Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        processed.save(out, format="JPEG", quality=quality, optimize=True)
+        return out.getvalue()
+
+
+def prepare_image_for_vision(img: Image.Image | None, max_side: int = 1024) -> Image.Image | None:
     if img is None:
         return None
-    processed = img.copy()
-    if processed.mode not in ("RGB", "L"):
-        processed = processed.convert("RGB")
-    width, height = processed.size
-    largest_side = max(width, height)
-    if largest_side > max_side:
-        scale = max_side / float(largest_side)
-        new_size = (max(1, int(width * scale)), max(1, int(height * scale)))
-        processed = processed.resize(new_size, Image.Resampling.LANCZOS)
-    return processed
+    buf = io.BytesIO()
+    base = img.convert("RGB") if img.mode not in ("RGB", "L") else img
+    base.save(buf, format="JPEG", quality=85)
+    jpeg_bytes = _prepare_jpeg_cached(buf.getvalue(), max_side=max_side, quality=78)
+    return Image.open(io.BytesIO(jpeg_bytes))
 
 
 # -----------------------------------------------------------------
@@ -127,13 +146,20 @@ if "assistant_flagged_fields" not in st.session_state:
 if "audit_notification" not in st.session_state:
     st.session_state.audit_notification = None
 
+if "parse_cache" not in st.session_state:
+    st.session_state.parse_cache = {}
+
 
 @st.cache_resource
 def get_gemini_client(api_key: str) -> genai.Client:
-    return genai.Client(api_key=api_key)
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(timeout=4500),
+    )
 
 
 client = get_gemini_client(GEMINI_API_KEY)
+
 
 # -----------------------------------------------------------------
 # 3. HELPER FUNCTIONS & CLINICAL LOGIC
@@ -142,21 +168,20 @@ def translate_sig_shorthand(shorthand_text: str) -> str:
     if not shorthand_text or not str(shorthand_text).strip():
         return ""
 
-    prompt = f"""
-    You are an expert clinical pharmacy data engine. Translate the following medical SIG shorthand
-    into clear, professional, patient-ready instructions suitable for a medication print label.
-    Rules:
-    - Expand abbreviations accurately (e.g., 'bid' -> 'twice daily', 'po' -> 'by mouth').
-    - Maintain whole units for tablets and capsules.
-    - Use precise milliliter (mL) notation for liquid formulations.
-
-    Shorthand: {shorthand_text}
-
-    Return ONLY the final translated instruction text as a plain string, with no extra quotes, formatting, or explanation.
-    """
+    prompt = (
+        "Translate medical SIG shorthand into concise patient label text "
+        "(e.g., 'bid' -> 'twice daily', 'po' -> 'by mouth', whole units for tabs/caps, mL for liquids). "
+        f"Shorthand: {shorthand_text}\nReturn plain text only."
+    )
 
     try:
-        response = call_gemini_with_fallback(client=client, contents=[prompt])
+        response = call_gemini_with_fallback(
+            client=client,
+            contents=[prompt],
+            config=_fast_config(max_output_tokens=120, temperature=0.1),
+            max_retries=1,
+            prefer_fast_model=True,
+        )
         return (response.text or "").strip()
     except APIError:
         return str(shorthand_text)
@@ -188,13 +213,26 @@ def sync_entry_widgets_from_rx(rx_obj: dict):
     st.session_state["entry_refills"] = str(rx_obj.get("refills", ""))
     st.session_state["entry_tx_qty"] = str(rx_obj.get("tx_quantity", ""))
     st.session_state["entry_days_supply"] = str(rx_obj.get("days_supply", ""))
-    st.session_state["entry_tot_qty"] = str(rx_obj.get("total_prescribed_qty", ""))
+    st.session_state["entry_tot_qty"] = str(rx_data_val := rx_obj.get("total_prescribed_qty", ""))
     st.session_state["entry_ref_rem"] = str(rx_obj.get("refills_remaining", ""))
     st.session_state["entry_qty_rem"] = str(rx_obj.get("qty_remaining", ""))
     st.session_state["entry_interval"] = str(rx_obj.get("interval", ""))
     st.session_state["entry_date_written"] = str(rx_obj.get("date_written", ""))
     st.session_state["entry_date_service"] = str(rx_obj.get("date_service", ""))
     st.session_state["entry_date_expiry"] = str(rx_obj.get("date_expiry", ""))
+
+
+def _apply_parsed_rx_to_session(rx_data: dict, raw_text: str):
+    st.session_state.raw_ai_response = raw_text
+    st.session_state.background_patient = {
+        "name": str(rx_data.get("patient_name", "Not Detected")),
+        "dob": str(rx_data.get("patient_dob", "Not Detected")),
+        "address": str(rx_data.get("patient_address", "Not Detected")),
+        "gender": str(rx_data.get("gender", "Not Detected")),
+    }
+    st.session_state.extracted_rx = rx_data
+    sync_entry_widgets_from_rx(rx_data)
+    st.session_state.assistant_flagged_fields = []
 
 
 # Navigation switcher header buttons
@@ -260,78 +298,71 @@ if st.session_state.app_mode == "Data Entry":
         else:
             st.info("Upload a prescription image to load document view and trigger intelligent extraction.")
 
-        image_to_process = prepare_image_for_vision(st.session_state.uploaded_image_obj, max_side=1280)
+        if extract_clicked and st.session_state.uploaded_image_obj is not None:
+            image_to_process = prepare_image_for_vision(st.session_state.uploaded_image_obj, max_side=1024)
+            img_buf = io.BytesIO()
+            image_to_process.save(img_buf, format="JPEG", quality=78)
+            img_digest = hashlib.sha256(img_buf.getvalue()).hexdigest()
 
-        if extract_clicked and image_to_process is not None:
-            with st.spinner("AI parsing script, enforcing 100-day supply caps, and calculating quantities..."):
-                prompt = """
-                Analyze this prescription image and extract data into a strict JSON object with exact keys:
-                - "patient_name" (string)
-                - "patient_dob" (string)
-                - "patient_address" (string)
-                - "gender" (string)
-                - "prescriber": {"doctor_name", "cpso_number", "phone", "clinic_address", "fax"}
-                - "drug_name" (string)
-                - "sig_shorthand" (string)
-                - "sig_translated" (string)
-                - "prescribed_quantity" (string, total quantity prescribed per fill)
-                - "refills" (string)
-                - "tx_quantity" (string, quantity dispensing now, max 100 days supply per fill calculation)
-                - "days_supply" (string, max 100 days)
-                - "total_prescribed_qty" (string)
-                - "refills_remaining" (string)
-                - "qty_remaining" (string, accurately calculated remaining quantity after dispensing TX)
-                - "interval" (string)
-                - "date_written" (string)
-                - "date_service" (string)
-                - "date_expiry" (string)
-
-                Return ONLY valid raw JSON without any markdown formatting or backticks.
-                """
-
-                success = False
-                raw_response_text = ""
-                try:
-                    response = call_gemini_with_fallback(
-                        client=client,
-                        contents=[image_to_process, prompt],
+            if img_digest in st.session_state.parse_cache:
+                cached_rx, cached_raw = st.session_state.parse_cache[img_digest]
+                _apply_parsed_rx_to_session(cached_rx, cached_raw)
+                st.success("Prescription loaded from fast session cache!")
+                st.rerun()
+            else:
+                with st.spinner("Fast AI parsing script..."):
+                    prompt = (
+                        "Extract prescription fields as compact JSON with exact keys: "
+                        'patient_name, patient_dob, patient_address, gender, '
+                        'prescriber ({"doctor_name":"","cpso_number":"","phone":"","clinic_address":"","fax":""}), '
+                        "drug_name, sig_shorthand, sig_translated, prescribed_quantity, refills, "
+                        "tx_quantity, days_supply, total_prescribed_qty, refills_remaining, "
+                        "qty_remaining, interval, date_written, date_service, date_expiry. "
+                        "Return raw JSON only."
                     )
-                    raw_response_text = (response.text or "").strip()
-                    success = True
-                except APIError as e:
-                    if _is_transient_error(e):
-                        st.warning("AI service is temporarily busy after retries. Please try again in a few seconds.")
-                    else:
-                        st.error(f"Gemini API Error: {e}")
-                except Exception as e:
-                    st.error(f"Unexpected error: {e}")
 
-                if success:
-                    st.session_state.raw_ai_response = raw_response_text
-                    cleaned = raw_response_text
-                    if cleaned.startswith("```json"):
-                        cleaned = cleaned[7:]
-                    if cleaned.startswith("```"):
-                        cleaned = cleaned[3:]
-                    if cleaned.endswith("```"):
-                        cleaned = cleaned[:-3]
-                    cleaned = cleaned.strip()
-
+                    success = False
+                    raw_response_text = ""
                     try:
-                        rx_data = json.loads(cleaned)
-                        st.session_state.background_patient = {
-                            "name": str(rx_data.get("patient_name", "Not Detected")),
-                            "dob": str(rx_data.get("patient_dob", "Not Detected")),
-                            "address": str(rx_data.get("patient_address", "Not Detected")),
-                            "gender": str(rx_data.get("gender", "Not Detected")),
-                        }
-                        st.session_state.extracted_rx = rx_data
-                        sync_entry_widgets_from_rx(rx_data)
-                        st.session_state.assistant_flagged_fields = []
-                        st.success("Prescription parsed and populated successfully!")
-                        st.rerun()
-                    except json.JSONDecodeError:
-                        st.error("Failed to parse JSON structure from model response.")
+                        response = call_gemini_with_fallback(
+                            client=client,
+                            contents=[image_to_process, prompt],
+                            config=_fast_config(
+                                max_output_tokens=650,
+                                response_mime_type="application/json",
+                                temperature=0.1,
+                            ),
+                            max_retries=1,
+                            prefer_fast_model=True,
+                        )
+                        raw_response_text = (response.text or "").strip()
+                        success = True
+                    except APIError as e:
+                        if _is_transient_error(e):
+                            st.warning("AI service is temporarily busy. Please try again.")
+                        else:
+                            st.error(f"Gemini API Error: {e}")
+                    except Exception as e:
+                        st.error(f"Unexpected error: {e}")
+
+                    if success:
+                        cleaned = raw_response_text
+                        if cleaned.startswith("```json"):
+                            cleaned = cleaned[7:]
+                        if cleaned.startswith("```"):
+                            cleaned = cleaned[3:]
+                        if cleaned.endswith("```"):
+                            cleaned = cleaned[:-3]
+                        cleaned = cleaned.strip()
+
+                        try:
+                            rx_data = json.loads(cleaned)
+                            st.session_state.parse_cache[img_digest] = (rx_data, raw_response_text)
+                            _apply_parsed_rx_to_session(rx_data, raw_response_text)
+                            st.success("Prescription parsed and populated successfully!")
+                            st.rerun()
+                        except json.JSONDecodeError:
+                            st.error("Failed to parse JSON structure from model response.")
 
     with right_col:
         st.markdown("#### 📝 Assistant Data Entry Form")
@@ -643,7 +674,7 @@ elif st.session_state.app_mode == "Data Verification":
             st.markdown("##### AI Triage Agent & Pharmacist Authorization")
 
             if st.button("🧠 Run AI Triage Agent (History + Rules)", use_container_width=True, key="run_agent_btn"):
-                with st.spinner("Agent checking Postgres history, clinical math, and preparing triage brief..."):
+                with st.spinner("Fast AI Triage running..."):
                     try:
                         agent_res = run_dv_triage_agent(
                             api_key=GEMINI_API_KEY,
@@ -664,7 +695,7 @@ elif st.session_state.app_mode == "Data Verification":
                         st.rerun()
                     except APIError as agent_api_err:
                         if _is_transient_error(agent_api_err):
-                            st.warning("AI Triage Agent is temporarily busy after retries. Please try again in a few seconds.")
+                            st.warning("AI Triage Agent is temporarily busy. Please try again.")
                         else:
                             st.error(f"Gemini API Error in AI Triage Agent: {agent_api_err}")
                     except Exception as agent_err:
@@ -697,49 +728,18 @@ elif st.session_state.app_mode == "Data Verification":
 
             with btn_col2:
                 if st.button("🤖 Auto-Verify", type="secondary", use_container_width=True, key="auto_dv_btn"):
-                    vision_img = prepare_image_for_vision(active_packet.get("image"), max_side=1280)
+                    vision_img = prepare_image_for_vision(active_packet.get("image"), max_side=1024)
                     if vision_img is None:
                         st.session_state.audit_notification = ("warning", "Source image missing for auto-audit.")
                         st.rerun()
                     else:
-                        with st.spinner("Running comprehensive AI audit against source image and clinical rules..."):
-                            audit_prompt = f"""
-                            You are an independent Senior Pharmacist QA Auditor. Compare the assistant-entered data below against the attached source prescription image.
-                            Verify all fields including quantities, refills, and ensure the 100-day supply cap per fill rule with correct transaction quantity calculations based on the SIG.
-
-                            Assistant Entered Data:
-                            {json.dumps(rx, indent=2)}
-
-                            Perform an audit check on key fields: "doctor_name", "cpso_number", "drug_name", "sig_translated", "prescribed_quantity", "refills", "tx_quantity", "days_supply".
-                            Return ONLY a JSON object with this exact structure:
-                            {{
-                              "discrepancies": {{
-                                "doctor_name": {{"is_mismatch": boolean, "reason": "string or empty if correct"}},
-                                "cpso_number": {{"is_mismatch": boolean, "reason": "string or empty if correct"}},
-                                "drug_name": {{"is_mismatch": boolean, "reason": "string or empty if correct"}},
-                                "sig_translated": {{"is_mismatch": boolean, "reason": "string or empty if correct"}},
-                                "prescribed_quantity": {{"is_mismatch": boolean, "reason": "string or empty if correct"}},
-                                "refills": {{"is_mismatch": boolean, "reason": "string or empty if correct"}},
-                                "tx_quantity": {{"is_mismatch": boolean, "reason": "string or empty if correct"}},
-                                "days_supply": {{"is_mismatch": boolean, "reason": "string or empty if correct"}}
-                              }}
-                            }}
-                            Return ONLY valid raw JSON without markdown backticks.
-                            """
+                        with st.spinner("Fast Auto-Verify audit running..."):
                             try:
-                                audit_res = call_gemini_with_fallback(
+                                parsed_audit = run_auto_verify_audit(
                                     client=client,
-                                    contents=[vision_img, audit_prompt],
+                                    rx_data=rx,
+                                    vision_img=vision_img,
                                 )
-                                audit_text = (audit_res.text or "").strip()
-                                if audit_text.startswith("```json"):
-                                    audit_text = audit_text[7:]
-                                if audit_text.startswith("```"):
-                                    audit_text = audit_text[3:]
-                                if audit_text.endswith("```"):
-                                    audit_text = audit_text[:-3]
-
-                                parsed_audit = json.loads(audit_text.strip())
                                 st.session_state.dispense_queue[selected_queue_idx]["audit_results"] = parsed_audit
 
                                 disc_dict = parsed_audit.get("discrepancies", {})
