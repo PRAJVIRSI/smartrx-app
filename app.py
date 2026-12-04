@@ -213,7 +213,7 @@ def sync_entry_widgets_from_rx(rx_obj: dict):
     st.session_state["entry_refills"] = str(rx_obj.get("refills", ""))
     st.session_state["entry_tx_qty"] = str(rx_obj.get("tx_quantity", ""))
     st.session_state["entry_days_supply"] = str(rx_obj.get("days_supply", ""))
-    st.session_state["entry_tot_qty"] = str(rx_data_val := rx_obj.get("total_prescribed_qty", ""))
+    st.session_state["entry_tot_qty"] = str(rx_obj.get("total_prescribed_qty", ""))
     st.session_state["entry_ref_rem"] = str(rx_obj.get("refills_remaining", ""))
     st.session_state["entry_qty_rem"] = str(rx_obj.get("qty_remaining", ""))
     st.session_state["entry_interval"] = str(rx_obj.get("interval", ""))

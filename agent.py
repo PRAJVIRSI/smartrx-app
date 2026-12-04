@@ -40,6 +40,7 @@ def _fast_config(
     max_output_tokens: int = 512,
     response_mime_type: str | None = None,
     temperature: float = 0.1,
+    use_minimal_thinking: bool = True,
 ) -> types.GenerateContentConfig:
     kwargs: dict = {
         "temperature": temperature,
@@ -47,18 +48,18 @@ def _fast_config(
     }
     if response_mime_type:
         kwargs["response_mime_type"] = response_mime_type
-    try:
-        kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="MINIMAL")
-    except Exception:
-        pass
+    if use_minimal_thinking:
+        try:
+            kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="MINIMAL")
+        except Exception:
+            pass
     return types.GenerateContentConfig(**kwargs)
 
 
-def _serialize_contents_for_cache(contents) -> str:
-    parts: list[str] = []
-    if not isinstance(contents, list):
-        contents = [contents]
-    for item in contents:
+def _cache_key_for(contents, sig: str) -> str:
+    parts: list[str] = [sig]
+    items = contents if isinstance(contents, list) else [contents]
+    for item in items:
         if isinstance(item, Image.Image):
             buf = io.BytesIO()
             item.save(buf, format="JPEG", quality=78)
@@ -112,8 +113,8 @@ def call_gemini_with_fallback(
     cfg = config if config is not None else _fast_config(max_output_tokens=512)
     cache_key = None
     if use_cache:
-        cfg_sig = f"{getattr(cfg, 'response_mime_type', '')}:{getattr(cfg, 'max_output_tokens', '')}:{prefer_fast_model}"
-        cache_key = f"{cfg_sig}:{_serialize_contents_for_cache(contents)}"
+        sig = f"{getattr(cfg, 'response_mime_type', '')}:{getattr(cfg, 'max_output_tokens', '')}:{prefer_fast_model}"
+        cache_key = _cache_key_for(contents, sig)
         if cache_key in _RESPONSE_CACHE:
             return _RESPONSE_CACHE[cache_key]
 
@@ -162,7 +163,7 @@ def _safe_float(val, default: float = 0.0) -> float:
 
 
 def check_patient_dispense_history(patient_name: str, drug_name: str) -> dict:
-    """Queries PostgreSQL for prior dispensations of the patient and medication to check recent fills or early refill risk."""
+    """Queries PostgreSQL for prior dispensations of the patient and medication."""
     try:
         rows = get_patient_medication_history(patient_name=patient_name, drug_name=drug_name)
         return {
@@ -221,7 +222,7 @@ def generate_fhir_medication_dispense(
     prescriber_name: str = "",
     date_service: str = "",
 ) -> dict:
-    """Builds a draft HL7 FHIR R4 MedicationDispense resource dictionary for interoperability review."""
+    """Builds a draft HL7 FHIR R4 MedicationDispense resource dictionary."""
     return {
         "resourceType": "MedicationDispense",
         "status": "in-progress",
@@ -257,7 +258,7 @@ def run_dv_triage_agent(
     rx_data: dict,
     image_obj=None,
 ) -> dict:
-    """Runs fast single-pass AI Triage after pre-fetching PostgreSQL history and deterministic math/cap checks in Python."""
+    """Runs fast single-pass AI Triage after checking Postgres history and deterministic rules."""
     client = genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(timeout=4500),
@@ -275,10 +276,7 @@ def run_dv_triage_agent(
     tx_q = _safe_float(rx_data.get("tx_quantity"), 0.0)
     d_sup = _safe_float(rx_data.get("days_supply"), 0.0)
 
-    history_result = check_patient_dispense_history(
-        patient_name=patient_name,
-        drug_name=drug_name,
-    )
+    history_result = check_patient_dispense_history(patient_name=patient_name, drug_name=drug_name)
     math_result = verify_clinical_math_and_caps(
         prescribed_quantity=p_qty,
         tx_quantity=tx_q,
@@ -317,7 +315,6 @@ def run_dv_triage_agent(
     )
 
     triage_text = _strip_fhir_from_brief((response.text or "").strip())
-
     fhir_obj = generate_fhir_medication_dispense(
         patient_name=patient_name,
         drug_name=drug_name,
@@ -339,7 +336,7 @@ def run_auto_verify_audit(
     rx_data: dict,
     vision_img: Image.Image | None,
 ) -> dict:
-    """Runs deterministic rule checks first, then a fast structured discrepancy audit against the script image."""
+    """Runs deterministic checks first, then a fast structured discrepancy audit."""
     audited_keys = [
         "doctor_name",
         "cpso_number",
@@ -350,9 +347,7 @@ def run_auto_verify_audit(
         "tx_quantity",
         "days_supply",
     ]
-    discrepancies = {
-        k: {"is_mismatch": False, "reason": ""} for k in audited_keys
-    }
+    discrepancies = {k: {"is_mismatch": False, "reason": ""} for k in audited_keys}
 
     prescriber = rx_data.get("prescriber") or {}
     p_qty = _safe_float(rx_data.get("prescribed_quantity"), 0.0)
@@ -404,7 +399,7 @@ def run_auto_verify_audit(
         "Audit entered Rx data vs source image and 100-day cap rule. Return compact JSON ONLY:\n"
         '{"mismatches":{"doctor_name":"","cpso_number":"","drug_name":"","sig_translated":"",'
         '"prescribed_quantity":"","refills":"","tx_quantity":"","days_supply":""}}\n'
-        "Put a short reason string ONLY where there is a clear mismatch; use empty string \"\" otherwise.\n"
+        'Put a short reason string ONLY where there is a clear mismatch; use empty string "" otherwise.\n'
         f"Entered: {json.dumps(compact_entered, separators=(',', ':'))}"
     )
 
