@@ -1,8 +1,18 @@
 import json
 import os
+import re
 import psycopg
 from psycopg.rows import dict_row
 import streamlit as st
+
+_EMPTY_TOKENS = {"", "none", "null", "nil", "n/a", "na", "not detected", "unknown", "undefined"}
+
+
+def _clean_str(val) -> str:
+    if val is None:
+        return ""
+    s = str(val).strip()
+    return "" if s.lower() in _EMPTY_TOKENS else s
 
 
 def get_db_url() -> str:
@@ -66,10 +76,10 @@ def init_db() -> None:
 
 
 def upsert_patient(patient_dict: dict) -> int:
-    name = (patient_dict.get("name") or "Unknown Patient").strip()
-    dob = (patient_dict.get("dob") or "").strip()
-    gender = (patient_dict.get("gender") or "").strip()
-    address = (patient_dict.get("address") or "").strip()
+    name = _clean_str(patient_dict.get("name")) or "Unknown Patient"
+    dob = _clean_str(patient_dict.get("dob"))
+    gender = _clean_str(patient_dict.get("gender"))
+    address = _clean_str(patient_dict.get("address"))
 
     with get_connection() as conn:
         with conn.cursor() as cur:
@@ -91,8 +101,14 @@ def upsert_patient(patient_dict: dict) -> int:
 
 
 def _safe_float(val, default: float = 0.0) -> float:
+    cleaned_str = _clean_str(val)
+    if not cleaned_str:
+        return default
+    match = re.search(r"-?\d+(?:\.\d+)?", cleaned_str.replace(",", ""))
+    if not match:
+        return default
     try:
-        return float(str(val).strip())
+        return float(match.group(0))
     except (TypeError, ValueError):
         return default
 
@@ -116,17 +132,17 @@ def create_dispensation(patient_dict: dict, rx_data: dict, status: str = "QUEUED
                 """,
                 (
                     patient_id,
-                    str(prescriber.get("doctor_name", "")).strip(),
-                    str(prescriber.get("cpso_number", "")).strip(),
-                    str(rx_data.get("drug_name", "")).strip(),
-                    str(rx_data.get("sig_shorthand", "")).strip(),
-                    str(rx_data.get("sig_translated", "")).strip(),
+                    _clean_str(prescriber.get("doctor_name")),
+                    _clean_str(prescriber.get("cpso_number")),
+                    _clean_str(rx_data.get("drug_name")),
+                    _clean_str(rx_data.get("sig_shorthand")),
+                    _clean_str(rx_data.get("sig_translated")),
                     _safe_float(rx_data.get("prescribed_quantity")),
-                    str(rx_data.get("refills", "")).strip(),
+                    _clean_str(rx_data.get("refills")),
                     _safe_float(rx_data.get("tx_quantity")),
                     _safe_float(rx_data.get("days_supply")),
                     _safe_float(rx_data.get("total_prescribed_qty")),
-                    str(rx_data.get("refills_remaining", "")).strip(),
+                    _clean_str(rx_data.get("refills_remaining")),
                     _safe_float(rx_data.get("qty_remaining")),
                     status,
                 ),
@@ -198,7 +214,7 @@ def get_patient_medication_history(patient_name: str, drug_name: str) -> list[di
                 ORDER BY d.created_at DESC
                 LIMIT 10;
                 """,
-                (patient_name.strip(), f"%{drug_name.strip()}%"),
+                (_clean_str(patient_name), f"%{_clean_str(drug_name)}%"),
             )
             return list(cur.fetchall())
 

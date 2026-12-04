@@ -1,3 +1,4 @@
+from datetime import date
 import hashlib
 import io
 import json
@@ -10,7 +11,11 @@ from google.genai.errors import APIError
 from agent import (
     _fast_config,
     _is_transient_error,
+    add_years_safe,
     call_gemini_with_fallback,
+    clean_empty_str,
+    extract_numeric_str,
+    normalize_rx_data,
     run_auto_verify_audit,
     run_dv_triage_agent,
 )
@@ -148,6 +153,19 @@ if "audit_notification" not in st.session_state:
 if "parse_cache" not in st.session_state:
     st.session_state.parse_cache = {}
 
+_today_iso = date.today().isoformat()
+_default_expiry_iso = add_years_safe(date.today(), 2).isoformat()
+
+for _d_key, _d_default in [
+    ("entry_date_written", _today_iso),
+    ("entry_date_service", _today_iso),
+    ("entry_date_expiry", _default_expiry_iso),
+]:
+    if _d_key not in st.session_state:
+        st.session_state[_d_key] = _d_default
+    else:
+        st.session_state[_d_key] = clean_empty_str(st.session_state[_d_key])
+
 
 @st.cache_resource
 def get_gemini_client(api_key: str) -> genai.Client:
@@ -161,13 +179,14 @@ client = get_gemini_client(GEMINI_API_KEY)
 # 3. HELPER FUNCTIONS & CLINICAL LOGIC
 # -----------------------------------------------------------------
 def translate_sig_shorthand(shorthand_text: str) -> str:
-    if not shorthand_text or not str(shorthand_text).strip():
+    cleaned_short = clean_empty_str(shorthand_text)
+    if not cleaned_short:
         return ""
 
     prompt = (
         "Translate medical SIG shorthand into concise patient label text "
         "(e.g., 'bid' -> 'twice daily', 'po' -> 'by mouth', whole units for tabs/caps, mL for liquids). "
-        f"Shorthand: {shorthand_text}\nReturn plain text only."
+        f"Shorthand: {cleaned_short}\nReturn plain text only."
     )
 
     try:
@@ -178,15 +197,15 @@ def translate_sig_shorthand(shorthand_text: str) -> str:
             max_retries=2,
             prefer_fast_model=True,
         )
-        return (response.text or "").strip()
+        return clean_empty_str(response.text)
     except APIError:
-        return str(shorthand_text)
+        return cleaned_short
 
 
 def handle_sig_change():
-    new_shorthand = str(st.session_state.get("sig_shorthand_widget", ""))
+    new_shorthand = clean_empty_str(st.session_state.get("sig_shorthand_widget", ""))
     st.session_state.extracted_rx["sig_shorthand"] = new_shorthand
-    if new_shorthand.strip():
+    if new_shorthand:
         translated = translate_sig_shorthand(new_shorthand)
         st.session_state.extracted_rx["sig_translated"] = translated
         st.session_state["sig_translated_widget"] = translated
@@ -195,39 +214,72 @@ def handle_sig_change():
         st.session_state["sig_translated_widget"] = ""
 
 
+def handle_service_date_change():
+    """Updates expiry date to +2 years from service date whenever service date is edited."""
+    svc_str = clean_empty_str(st.session_state.get("entry_date_service", ""))
+    st.session_state.extracted_rx["date_service"] = svc_str
+    from datetime import datetime
+    parsed_svc = None
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y"):
+        try:
+            parsed_svc = datetime.strptime(svc_str, fmt).date()
+            break
+        except ValueError:
+            continue
+    base_d = parsed_svc or date.today()
+    new_exp_iso = add_years_safe(base_d, 2).isoformat()
+    st.session_state["entry_date_expiry"] = new_exp_iso
+    st.session_state.extracted_rx["date_expiry"] = new_exp_iso
+
+
 def sync_entry_widgets_from_rx(rx_obj: dict):
-    p_info = rx_obj.get("prescriber", {}) or {}
-    st.session_state["entry_doc_name"] = str(p_info.get("doctor_name", ""))
-    st.session_state["entry_license"] = str(p_info.get("cpso_number", ""))
-    st.session_state["entry_phone"] = str(p_info.get("phone", ""))
-    st.session_state["entry_clinic_addr"] = str(p_info.get("clinic_address", ""))
-    st.session_state["entry_fax"] = str(p_info.get("fax", ""))
-    st.session_state["entry_drug_name"] = str(rx_obj.get("drug_name", ""))
-    st.session_state["sig_shorthand_widget"] = str(rx_obj.get("sig_shorthand", ""))
-    st.session_state["sig_translated_widget"] = str(rx_obj.get("sig_translated", ""))
-    st.session_state["entry_presb_qty"] = str(rx_obj.get("prescribed_quantity", ""))
-    st.session_state["entry_refills"] = str(rx_obj.get("refills", ""))
-    st.session_state["entry_tx_qty"] = str(rx_obj.get("tx_quantity", ""))
-    st.session_state["entry_days_supply"] = str(rx_obj.get("days_supply", ""))
-    st.session_state["entry_tot_qty"] = str(rx_obj.get("total_prescribed_qty", ""))
-    st.session_state["entry_ref_rem"] = str(rx_obj.get("refills_remaining", ""))
-    st.session_state["entry_qty_rem"] = str(rx_obj.get("qty_remaining", ""))
-    st.session_state["entry_interval"] = str(rx_obj.get("interval", ""))
-    st.session_state["entry_date_written"] = str(rx_obj.get("date_written", ""))
-    st.session_state["entry_date_service"] = str(rx_obj.get("date_service", ""))
-    st.session_state["entry_date_expiry"] = str(rx_obj.get("date_expiry", ""))
+    normalized = normalize_rx_data(rx_obj, processing_date=date.today())
+    p_info = normalized.get("prescriber", {}) or {}
+
+    st.session_state["entry_doc_name"] = clean_empty_str(p_info.get("doctor_name", ""))
+    st.session_state["entry_license"] = clean_empty_str(p_info.get("cpso_number", ""))
+    st.session_state["entry_phone"] = clean_empty_str(p_info.get("phone", ""))
+    st.session_state["entry_clinic_addr"] = clean_empty_str(p_info.get("clinic_address", ""))
+    st.session_state["entry_fax"] = clean_empty_str(p_info.get("fax", ""))
+    st.session_state["entry_drug_name"] = clean_empty_str(normalized.get("drug_name", ""))
+    st.session_state["sig_shorthand_widget"] = clean_empty_str(normalized.get("sig_shorthand", ""))
+    st.session_state["sig_translated_widget"] = clean_empty_str(normalized.get("sig_translated", ""))
+    st.session_state["entry_presb_qty"] = extract_numeric_str(normalized.get("prescribed_quantity", ""))
+    st.session_state["entry_refills"] = extract_numeric_str(normalized.get("refills", ""))
+    st.session_state["entry_tx_qty"] = extract_numeric_str(normalized.get("tx_quantity", ""))
+    st.session_state["entry_days_supply"] = extract_numeric_str(normalized.get("days_supply", ""))
+    st.session_state["entry_tot_qty"] = extract_numeric_str(normalized.get("total_prescribed_qty", ""))
+    st.session_state["entry_ref_rem"] = extract_numeric_str(normalized.get("refills_remaining", ""))
+    st.session_state["entry_qty_rem"] = extract_numeric_str(normalized.get("qty_remaining", ""))
+    st.session_state["entry_interval"] = clean_empty_str(normalized.get("interval", ""))
+    st.session_state["entry_date_written"] = clean_empty_str(normalized.get("date_written", "")) or date.today().isoformat()
+    svc_val = clean_empty_str(normalized.get("date_service", "")) or date.today().isoformat()
+    st.session_state["entry_date_service"] = svc_val
+    exp_val = clean_empty_str(normalized.get("date_expiry", ""))
+    if not exp_val:
+        from datetime import datetime
+        parsed_s = None
+        for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y"):
+            try:
+                parsed_s = datetime.strptime(svc_val, fmt).date()
+                break
+            except ValueError:
+                continue
+        exp_val = add_years_safe(parsed_s or date.today(), 2).isoformat()
+    st.session_state["entry_date_expiry"] = exp_val
 
 
 def _apply_parsed_rx_to_session(rx_data: dict, raw_text: str):
+    normalized = normalize_rx_data(rx_data, processing_date=date.today())
     st.session_state.raw_ai_response = raw_text
     st.session_state.background_patient = {
-        "name": str(rx_data.get("patient_name", "Not Detected")),
-        "dob": str(rx_data.get("patient_dob", "Not Detected")),
-        "address": str(rx_data.get("patient_address", "Not Detected")),
-        "gender": str(rx_data.get("gender", "Not Detected")),
+        "name": clean_empty_str(normalized.get("patient_name", "")),
+        "dob": clean_empty_str(normalized.get("patient_dob", "")),
+        "address": clean_empty_str(normalized.get("patient_address", "")),
+        "gender": clean_empty_str(normalized.get("gender", "")),
     }
-    st.session_state.extracted_rx = rx_data
-    sync_entry_widgets_from_rx(rx_data)
+    st.session_state.extracted_rx = normalized
+    sync_entry_widgets_from_rx(normalized)
     st.session_state.assistant_flagged_fields = []
 
 
@@ -314,6 +366,9 @@ if st.session_state.app_mode == "Data Entry":
                         "drug_name, sig_shorthand, sig_translated, prescribed_quantity, refills, "
                         "tx_quantity, days_supply, total_prescribed_qty, refills_remaining, "
                         "qty_remaining, interval, date_written, date_service, date_expiry. "
+                        "Rules: If a field is missing or not present on the prescription, return \"\" (empty string), NEVER \"None\" or \"null\". "
+                        "For prescribed_quantity, refills, tx_quantity, days_supply, total_prescribed_qty, refills_remaining, and qty_remaining, "
+                        "return strictly numbers only (e.g. \"20\" instead of \"20 tablets\" or \"20 capsules\", and \"10\" instead of \"10 days\"). "
                         "Return raw JSON only."
                     )
 
@@ -353,8 +408,9 @@ if st.session_state.app_mode == "Data Entry":
 
                         try:
                             rx_data = json.loads(cleaned)
-                            st.session_state.parse_cache[img_digest] = (rx_data, raw_response_text)
-                            _apply_parsed_rx_to_session(rx_data, raw_response_text)
+                            normalized_rx = normalize_rx_data(rx_data, processing_date=date.today())
+                            st.session_state.parse_cache[img_digest] = (normalized_rx, raw_response_text)
+                            _apply_parsed_rx_to_session(normalized_rx, raw_response_text)
                             st.success("Prescription parsed and populated successfully!")
                             st.rerun()
                         except json.JSONDecodeError:
@@ -363,13 +419,18 @@ if st.session_state.app_mode == "Data Entry":
     with right_col:
         st.markdown("#### 📝 Assistant Data Entry Form")
         pat = st.session_state.background_patient
-        if pat.get("name"):
+        p_name = clean_empty_str(pat.get("name", ""))
+        p_gender = clean_empty_str(pat.get("gender", ""))
+        p_dob = clean_empty_str(pat.get("dob", ""))
+        p_addr = clean_empty_str(pat.get("address", ""))
+
+        if any([p_name, p_gender, p_dob, p_addr]):
             st.markdown(f"""
             <div class="patient-banner">
-                <b>Patient:</b> {pat.get('name', 'N/A')} &nbsp;|&nbsp;
-                <b>Gender:</b> {pat.get('gender', 'N/A')} &nbsp;|&nbsp;
-                <b>DOB:</b> {pat.get('dob', 'N/A')} <br>
-                <b>Address:</b> {pat.get('address', 'N/A')}
+                <b>Patient:</b> {p_name} &nbsp;|&nbsp;
+                <b>Gender:</b> {p_gender} &nbsp;|&nbsp;
+                <b>DOB:</b> {p_dob} <br>
+                <b>Address:</b> {p_addr}
             </div>
             """, unsafe_allow_html=True)
         else:
@@ -432,29 +493,29 @@ if st.session_state.app_mode == "Data Entry":
         with col_d1:
             st.text_input("Written Date", key="entry_date_written")
         with col_d2:
-            st.text_input("Service Date", key="entry_date_service")
+            st.text_input("Service Date", key="entry_date_service", on_change=handle_service_date_change)
         with col_d3:
             st.text_input("Expiry Date", key="entry_date_expiry")
 
         st.markdown("---")
         if st.button("Submit to Dispense Queue", type="primary", use_container_width=True, key="submit_queue_btn"):
-            val_doc = str(st.session_state.get("entry_doc_name", "")).strip()
-            val_lic = str(st.session_state.get("entry_license", "")).strip()
-            val_phone = str(st.session_state.get("entry_phone", "")).strip()
-            val_addr = str(st.session_state.get("entry_clinic_addr", "")).strip()
-            val_fax = str(st.session_state.get("entry_fax", "")).strip()
-            val_drug = str(st.session_state.get("entry_drug_name", "")).strip()
-            val_sig_short = str(st.session_state.get("sig_shorthand_widget", "")).strip()
-            val_sig_trans = str(st.session_state.get("sig_translated_widget", "")).strip()
-            val_p_qty = str(st.session_state.get("entry_presb_qty", "")).strip()
-            val_tx_qty = str(st.session_state.get("entry_tx_qty", "")).strip()
-            val_days = str(st.session_state.get("entry_days_supply", "")).strip()
-            val_tot = str(st.session_state.get("entry_tot_qty", "")).strip()
-            val_ref_rem = str(st.session_state.get("entry_ref_rem", "")).strip()
-            val_qty_rem = str(st.session_state.get("entry_qty_rem", "")).strip()
-            val_w_date = str(st.session_state.get("entry_date_written", "")).strip()
-            val_s_date = str(st.session_state.get("entry_date_service", "")).strip()
-            val_e_date = str(st.session_state.get("entry_date_expiry", "")).strip()
+            val_doc = clean_empty_str(st.session_state.get("entry_doc_name", ""))
+            val_lic = clean_empty_str(st.session_state.get("entry_license", ""))
+            val_phone = clean_empty_str(st.session_state.get("entry_phone", ""))
+            val_addr = clean_empty_str(st.session_state.get("entry_clinic_addr", ""))
+            val_fax = clean_empty_str(st.session_state.get("entry_fax", ""))
+            val_drug = clean_empty_str(st.session_state.get("entry_drug_name", ""))
+            val_sig_short = clean_empty_str(st.session_state.get("sig_shorthand_widget", ""))
+            val_sig_trans = clean_empty_str(st.session_state.get("sig_translated_widget", ""))
+            val_p_qty = extract_numeric_str(st.session_state.get("entry_presb_qty", ""))
+            val_tx_qty = extract_numeric_str(st.session_state.get("entry_tx_qty", ""))
+            val_days = extract_numeric_str(st.session_state.get("entry_days_supply", ""))
+            val_tot = extract_numeric_str(st.session_state.get("entry_tot_qty", ""))
+            val_ref_rem = extract_numeric_str(st.session_state.get("entry_ref_rem", ""))
+            val_qty_rem = extract_numeric_str(st.session_state.get("entry_qty_rem", ""))
+            val_w_date = clean_empty_str(st.session_state.get("entry_date_written", "")) or date.today().isoformat()
+            val_s_date = clean_empty_str(st.session_state.get("entry_date_service", "")) or date.today().isoformat()
+            val_e_date = clean_empty_str(st.session_state.get("entry_date_expiry", ""))
 
             missing_or_zero = False
             error_message = ""
@@ -498,13 +559,13 @@ if st.session_state.app_mode == "Data Entry":
                     "sig_translated": val_sig_trans,
                     "sig_shorthand": val_sig_short,
                     "prescribed_quantity": val_p_qty,
-                    "refills": str(st.session_state.get("entry_refills", "")),
+                    "refills": extract_numeric_str(st.session_state.get("entry_refills", "")),
                     "tx_quantity": val_tx_qty,
                     "days_supply": val_days,
                     "total_prescribed_qty": val_tot,
                     "refills_remaining": val_ref_rem,
                     "qty_remaining": val_qty_rem,
-                    "interval": str(st.session_state.get("entry_interval", "")),
+                    "interval": clean_empty_str(st.session_state.get("entry_interval", "")),
                     "date_written": val_w_date,
                     "date_service": val_s_date,
                     "date_expiry": val_e_date,
@@ -517,9 +578,12 @@ if st.session_state.app_mode == "Data Entry":
                     "fax": val_fax,
                 }
 
-                patient_payload = st.session_state.background_patient.copy()
-                if not patient_payload.get("name"):
-                    patient_payload["name"] = "Walk-In Patient"
+                patient_payload = {
+                    "name": clean_empty_str(st.session_state.background_patient.get("name", "")) or "Walk-In Patient",
+                    "dob": clean_empty_str(st.session_state.background_patient.get("dob", "")),
+                    "gender": clean_empty_str(st.session_state.background_patient.get("gender", "")),
+                    "address": clean_empty_str(st.session_state.background_patient.get("address", "")),
+                }
 
                 disp_id = None
                 if db_ready:
@@ -560,7 +624,7 @@ elif st.session_state.app_mode == "Data Verification":
         st.info("The Dispense Queue is currently empty. Please submit a prescription from the Data Entry screen first.")
     else:
         queue_options = [
-            f"Rx #{i+1} - {item['patient'].get('name', 'Unknown')} ({item['timestamp']})"
+            f"Rx #{i+1} - {clean_empty_str(item['patient'].get('name', '')) or 'Unknown'} ({item['timestamp']})"
             for i, item in enumerate(st.session_state.dispense_queue)
         ]
         selected_queue_idx = st.selectbox(
@@ -595,14 +659,15 @@ elif st.session_state.app_mode == "Data Verification":
         with dv_left_col:
             st.markdown("#### 📋 Transferred Prescription Data (Click Field to Flag/Unflag)")
             st.markdown(f"""
-            **Patient Profile:** {pat.get('name', 'N/A')} | DOB: {pat.get('dob', 'N/A')} | Gender: {pat.get('gender', 'N/A')}  
-            **Address:** {pat.get('address', 'N/A')}
+            **Patient Profile:** {clean_empty_str(pat.get('name', ''))} | DOB: {clean_empty_str(pat.get('dob', ''))} | Gender: {clean_empty_str(pat.get('gender', ''))}  
+            **Address:** {clean_empty_str(pat.get('address', ''))}
             """)
             st.markdown("---")
 
             current_rph_flags = []
 
             def render_dv_clickable_field(label, val, field_key):
+                cleaned_val = clean_empty_str(val)
                 flag_state_key = f"rph_flag_state_{field_key}"
                 if flag_state_key not in st.session_state:
                     st.session_state[flag_state_key] = False
@@ -612,7 +677,7 @@ elif st.session_state.app_mode == "Data Verification":
                     current_rph_flags.append(field_key)
                     st.markdown(f"""
                     <div style="background-color: #fff3e0; border: 2px solid #ef6c00; padding: 8px 12px; border-radius: 6px; margin-bottom: 2px; color: #d84315;">
-                        <b>{label}:</b> {val if val else '(Empty)'} <br>
+                        <b>{label}:</b> {cleaned_val} <br>
                         <span style="font-size: 11px; font-weight: bold;">⚠️ MARKED INCORRECT BY RPH</span>
                     </div>
                     """, unsafe_allow_html=True)
@@ -620,21 +685,22 @@ elif st.session_state.app_mode == "Data Verification":
                         st.session_state[flag_state_key] = False
                         st.rerun()
                 else:
-                    if st.button(f"{label}: {val if val else '(Empty)'}", key=f"dv_btn_{field_key}", use_container_width=True):
+                    if st.button(f"{label}: {cleaned_val}", key=f"dv_btn_{field_key}", use_container_width=True):
                         st.session_state[flag_state_key] = True
                         st.rerun()
 
                 status = discrepancies.get(field_key)
                 if status and status.get("is_mismatch"):
                     st.markdown(
-                        f'<p style="color: #d84315; font-size: 12px; margin-top: -2px; margin-bottom: 8px;">🤖 Auto-DV Audit Mismatch: {status.get("reason")}</p>',
+                        f'<p style="color: #d84315; font-size: 12px; margin-top: -2px; margin-bottom: 8px;">🤖 Auto-DV Audit Mismatch: {clean_empty_str(status.get("reason"))}</p>',
                         unsafe_allow_html=True,
                     )
 
             def render_readonly_display(label, val):
+                cleaned_val = clean_empty_str(val)
                 st.markdown(f"""
                 <div style="background-color: #f8f9fa; border: 1px solid #ced4da; padding: 8px 12px; border-radius: 6px; margin-bottom: 10px; color: #495057;">
-                    <b>{label}:</b> {val if val else '(Empty)'}
+                    <b>{label}:</b> {cleaned_val}
                 </div>
                 """, unsafe_allow_html=True)
 
@@ -656,14 +722,14 @@ elif st.session_state.app_mode == "Data Verification":
             st.markdown("##### Quantity & Refill Parameters (Max 100 Days/Fill Enforcement)")
             dv_q1, dv_q2 = st.columns(2)
             with dv_q1:
-                render_dv_clickable_field("Prescribed Qty", rx.get("prescribed_quantity", ""), "prescribed_quantity")
-                render_dv_clickable_field("Refills Authorized", rx.get("refills", ""), "refills")
-                render_dv_clickable_field("Dispensing Now (Tx Qty)", rx.get("tx_quantity", ""), "tx_quantity")
-                render_dv_clickable_field("Days Supply", rx.get("days_supply", ""), "days_supply")
+                render_dv_clickable_field("Prescribed Qty", extract_numeric_str(rx.get("prescribed_quantity", "")), "prescribed_quantity")
+                render_dv_clickable_field("Refills Authorized", extract_numeric_str(rx.get("refills", "")), "refills")
+                render_dv_clickable_field("Dispensing Now (Tx Qty)", extract_numeric_str(rx.get("tx_quantity", "")), "tx_quantity")
+                render_dv_clickable_field("Days Supply", extract_numeric_str(rx.get("days_supply", "")), "days_supply")
             with dv_q2:
-                render_readonly_display("Total Prescribed Qty", rx.get("total_prescribed_qty", ""))
-                render_readonly_display("Refills Remaining", rx.get("refills_remaining", ""))
-                render_readonly_display("Qty Remaining", rx.get("qty_remaining", ""))
+                render_readonly_display("Total Prescribed Qty", extract_numeric_str(rx.get("total_prescribed_qty", "")))
+                render_readonly_display("Refills Remaining", extract_numeric_str(rx.get("refills_remaining", "")))
+                render_readonly_display("Qty Remaining", extract_numeric_str(rx.get("qty_remaining", "")))
                 render_readonly_display("Interval", rx.get("interval", ""))
 
             st.markdown("---")
@@ -797,7 +863,7 @@ elif st.session_state.app_mode == "Data Verification":
         with dv_right_col:
             st.markdown("#### 📄 Source Prescription Document (Sticky View)")
             if active_packet["image"] is not None:
-                st.image(active_packet["image"], caption=f"Original Script for {pat.get('name', 'Patient')}", use_container_width=True)
+                st.image(active_packet["image"], caption=f"Original Script for {clean_empty_str(pat.get('name', '')) or 'Patient'}", use_container_width=True)
             else:
                 st.warning("No image attachment found in transfer payload.")
 

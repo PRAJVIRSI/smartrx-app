@@ -1,3 +1,5 @@
+import calendar
+from datetime import date, datetime
 import hashlib
 import io
 import json
@@ -13,6 +15,113 @@ PRIMARY_MODEL = "gemini-3.8-flash"
 FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 _RESPONSE_CACHE: dict[str, object] = {}
+
+_EMPTY_TOKENS = {"", "none", "null", "nil", "n/a", "na", "not detected", "unknown", "undefined"}
+
+
+def clean_empty_str(val) -> str:
+    if val is None:
+        return ""
+    text = str(val).strip()
+    if text.lower() in _EMPTY_TOKENS:
+        return ""
+    return text
+
+
+def extract_numeric_str(val) -> str:
+    """Extracts strictly numeric characters (digits and optional decimal point) without units like 'tablets' or 'days'."""
+    cleaned_text = clean_empty_str(val)
+    if not cleaned_text:
+        return ""
+    match = re.search(r"-?\d+(?:\.\d+)?", cleaned_text.replace(",", ""))
+    if not match:
+        return ""
+    num_str = match.group(0)
+    try:
+        num_val = float(num_str)
+        if num_val.is_integer():
+            return str(int(num_val))
+        return str(num_val)
+    except ValueError:
+        return num_str
+
+
+def _parse_iso_date(date_str: str) -> date | None:
+    s = clean_empty_str(date_str)
+    if not s:
+        return None
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y", "%b %d, %Y", "%B %d, %Y"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def add_years_safe(base_date: date, years: int = 2) -> date:
+    target_year = base_date.year + years
+    max_day = calendar.monthrange(target_year, base_date.month)[1]
+    safe_day = min(base_date.day, max_day)
+    return date(target_year, base_date.month, safe_day)
+
+
+def resolve_prescription_dates(rx_data: dict, processing_date: date | None = None) -> tuple[str, str, str]:
+    """
+    Returns (date_written, date_service, date_expiry) as ISO YYYY-MM-DD strings.
+    - Written & Service dates default to processing_date (today) if empty/unparseable.
+    - Expiry date defaults to 2 years after service date if empty/unparseable.
+    """
+    today_d = processing_date or date.today()
+    today_iso = today_d.isoformat()
+
+    parsed_written = _parse_iso_date(rx_data.get("date_written", ""))
+    written_iso = parsed_written.isoformat() if parsed_written else today_iso
+
+    parsed_service = _parse_iso_date(rx_data.get("date_service", ""))
+    service_date = parsed_service if parsed_service else today_d
+    service_iso = service_date.isoformat()
+
+    parsed_expiry = _parse_iso_date(rx_data.get("date_expiry", ""))
+    expiry_iso = parsed_expiry.isoformat() if parsed_expiry else add_years_safe(service_date, 2).isoformat()
+
+    return written_iso, service_iso, expiry_iso
+
+
+def normalize_rx_data(raw_rx: dict, processing_date: date | None = None) -> dict:
+    """Sanitizes parsed Rx fields so empty values are '' (never 'None') and quantities/days are numeric only."""
+    data = raw_rx if isinstance(raw_rx, dict) else {}
+    raw_presc = data.get("prescriber")
+    presc = raw_presc if isinstance(raw_presc, dict) else {}
+
+    written_iso, service_iso, expiry_iso = resolve_prescription_dates(data, processing_date=processing_date)
+
+    return {
+        "patient_name": clean_empty_str(data.get("patient_name", "")),
+        "patient_dob": clean_empty_str(data.get("patient_dob", "")),
+        "patient_address": clean_empty_str(data.get("patient_address", "")),
+        "gender": clean_empty_str(data.get("gender", "")),
+        "prescriber": {
+            "doctor_name": clean_empty_str(presc.get("doctor_name", "")),
+            "cpso_number": clean_empty_str(presc.get("cpso_number", "")),
+            "phone": clean_empty_str(presc.get("phone", "")),
+            "clinic_address": clean_empty_str(presc.get("clinic_address", "")),
+            "fax": clean_empty_str(presc.get("fax", "")),
+        },
+        "drug_name": clean_empty_str(data.get("drug_name", "")),
+        "sig_shorthand": clean_empty_str(data.get("sig_shorthand", "")),
+        "sig_translated": clean_empty_str(data.get("sig_translated", "")),
+        "prescribed_quantity": extract_numeric_str(data.get("prescribed_quantity", "")),
+        "refills": extract_numeric_str(data.get("refills", "")),
+        "tx_quantity": extract_numeric_str(data.get("tx_quantity", "")),
+        "days_supply": extract_numeric_str(data.get("days_supply", "")),
+        "total_prescribed_qty": extract_numeric_str(data.get("total_prescribed_qty", "")),
+        "refills_remaining": extract_numeric_str(data.get("refills_remaining", "")),
+        "qty_remaining": extract_numeric_str(data.get("qty_remaining", "")),
+        "interval": clean_empty_str(data.get("interval", "")),
+        "date_written": written_iso,
+        "date_service": service_iso,
+        "date_expiry": expiry_iso,
+    }
 
 
 def _is_transient_error(exc: APIError) -> bool:
@@ -155,9 +264,11 @@ def call_gemini_with_fallback(
 
 
 def _safe_float(val, default: float = 0.0) -> float:
+    num_str = extract_numeric_str(val)
+    if not num_str:
+        return default
     try:
-        cleaned = re.sub(r"[^0-9.\-]", "", str(val).strip())
-        return float(cleaned) if cleaned else default
+        return float(num_str)
     except (TypeError, ValueError):
         return default
 
@@ -262,12 +373,12 @@ def run_dv_triage_agent(
     client = genai.Client(api_key=api_key)
     prescriber = rx_data.get("prescriber") or {}
 
-    patient_name = str(patient_dict.get("name", "Unknown")).strip()
-    drug_name = str(rx_data.get("drug_name", "")).strip()
-    sig_shorthand = str(rx_data.get("sig_shorthand", "")).strip()
-    sig_translated = str(rx_data.get("sig_translated", "")).strip()
-    prescriber_name = str(prescriber.get("doctor_name", "")).strip()
-    date_service = str(rx_data.get("date_service", "")).strip()
+    patient_name = clean_empty_str(patient_dict.get("name", "")) or "Unknown"
+    drug_name = clean_empty_str(rx_data.get("drug_name", ""))
+    sig_shorthand = clean_empty_str(rx_data.get("sig_shorthand", ""))
+    sig_translated = clean_empty_str(rx_data.get("sig_translated", ""))
+    prescriber_name = clean_empty_str(prescriber.get("doctor_name", ""))
+    date_service = clean_empty_str(rx_data.get("date_service", ""))
 
     p_qty = _safe_float(rx_data.get("prescribed_quantity"), 0.0)
     tx_q = _safe_float(rx_data.get("tx_quantity"), 0.0)
@@ -285,10 +396,10 @@ def run_dv_triage_agent(
         "drug_name": drug_name,
         "sig_shorthand": sig_shorthand,
         "sig_translated": sig_translated,
-        "prescribed_quantity": rx_data.get("prescribed_quantity", ""),
-        "refills": rx_data.get("refills", ""),
-        "tx_quantity": rx_data.get("tx_quantity", ""),
-        "days_supply": rx_data.get("days_supply", ""),
+        "prescribed_quantity": extract_numeric_str(rx_data.get("prescribed_quantity", "")),
+        "refills": extract_numeric_str(rx_data.get("refills", "")),
+        "tx_quantity": extract_numeric_str(rx_data.get("tx_quantity", "")),
+        "days_supply": extract_numeric_str(rx_data.get("days_supply", "")),
         "prescriber_name": prescriber_name,
     }
 
@@ -355,7 +466,7 @@ def run_auto_verify_audit(
         prescribed_quantity=p_qty,
         tx_quantity=tx_q,
         days_supply=d_sup,
-        sig_shorthand=str(rx_data.get("sig_shorthand", "")),
+        sig_shorthand=clean_empty_str(rx_data.get("sig_shorthand", "")),
     )
 
     if d_sup > 100 or d_sup <= 0:
@@ -368,27 +479,27 @@ def run_auto_verify_audit(
             "is_mismatch": True,
             "reason": f"Tx Qty ({tx_q}) exceeds Prescribed Qty ({p_qty}).",
         }
-    if not str(prescriber.get("doctor_name", "")).strip():
+    if not clean_empty_str(prescriber.get("doctor_name", "")):
         discrepancies["doctor_name"] = {
             "is_mismatch": True,
             "reason": "Missing prescriber name.",
         }
-    if not str(rx_data.get("drug_name", "")).strip():
+    if not clean_empty_str(rx_data.get("drug_name", "")):
         discrepancies["drug_name"] = {
             "is_mismatch": True,
             "reason": "Missing drug name.",
         }
 
     compact_entered = {
-        "doctor_name": prescriber.get("doctor_name", ""),
-        "cpso_number": prescriber.get("cpso_number", ""),
-        "drug_name": rx_data.get("drug_name", ""),
-        "sig_shorthand": rx_data.get("sig_shorthand", ""),
-        "sig_translated": rx_data.get("sig_translated", ""),
-        "prescribed_quantity": rx_data.get("prescribed_quantity", ""),
-        "refills": rx_data.get("refills", ""),
-        "tx_quantity": rx_data.get("tx_quantity", ""),
-        "days_supply": rx_data.get("days_supply", ""),
+        "doctor_name": clean_empty_str(prescriber.get("doctor_name", "")),
+        "cpso_number": clean_empty_str(prescriber.get("cpso_number", "")),
+        "drug_name": clean_empty_str(rx_data.get("drug_name", "")),
+        "sig_shorthand": clean_empty_str(rx_data.get("sig_shorthand", "")),
+        "sig_translated": clean_empty_str(rx_data.get("sig_translated", "")),
+        "prescribed_quantity": extract_numeric_str(rx_data.get("prescribed_quantity", "")),
+        "refills": extract_numeric_str(rx_data.get("refills", "")),
+        "tx_quantity": extract_numeric_str(rx_data.get("tx_quantity", "")),
+        "days_supply": extract_numeric_str(rx_data.get("days_supply", "")),
         "daily_rate": math_check["average_daily_units"],
     }
 
@@ -427,15 +538,15 @@ def run_auto_verify_audit(
     for key in audited_keys:
         val = ai_mismatches.get(key)
         if isinstance(val, dict):
-            if val.get("is_mismatch") and str(val.get("reason", "")).strip():
+            if val.get("is_mismatch") and clean_empty_str(val.get("reason", "")):
                 discrepancies[key] = {
                     "is_mismatch": True,
-                    "reason": str(val.get("reason", "")).strip(),
+                    "reason": clean_empty_str(val.get("reason", "")),
                 }
-        elif isinstance(val, str) and val.strip():
+        elif isinstance(val, str) and clean_empty_str(val):
             discrepancies[key] = {
                 "is_mismatch": True,
-                "reason": val.strip(),
+                "reason": clean_empty_str(val),
             }
 
     return {"discrepancies": discrepancies}
