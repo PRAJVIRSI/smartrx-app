@@ -82,11 +82,22 @@ def test_fhir_medication_dispense_structure():
 
 @pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="DATABASE_URL not set")
 def test_postgres_dispensation_and_audit_trail():
-    from db import create_dispensation, get_recent_audit_rows, init_db, update_dispensation_status
+    from db import (
+        create_dispensation,
+        get_patient_medication_history,
+        get_recent_audit_rows,
+        init_db,
+        update_dispensation_status,
+    )
 
     init_db()
     disp_id = create_dispensation(
-        patient_dict={"name": "QA Smoke Patient", "dob": "1990-01-01", "gender": "F", "address": "100 King St W, Toronto"},
+        patient_dict={
+            "name": "QA Smoke Patient",
+            "dob": "1990-01-01",
+            "gender": "F",
+            "address": "100 King St W, Toronto",
+        },
         rx_data={
             "prescriber": {"doctor_name": "Dr. Test", "cpso_number": "99999"},
             "drug_name": "Metformin 500 mg",
@@ -104,11 +115,18 @@ def test_postgres_dispensation_and_audit_trail():
     )
     assert isinstance(disp_id, int) and disp_id > 0
 
+    history = get_patient_medication_history("QA Smoke Patient", "Metformin")
+    assert any(row["dispensation_id"] == disp_id for row in history)
+
     update_dispensation_status(
         dispensation_id=disp_id,
-        new_status="DV_ACCEPTED",
-        action_type="ACCEPTED",
-        notes="Automated QA verification check",
+        new_status="RETURNED_TO_ENTRY",
+        action_type="DECLINED",
+        flagged_fields=["days_supply"],
+        notes="Automated QA decline check",
     )
     logs = get_recent_audit_rows(limit=10)
-    assert any(row["dispensation_id"] == disp_id and row["action_type"] == "ACCEPTED" for row in logs)
+    matched = [row for row in logs if row["dispensation_id"] == disp_id and row["action_type"] == "DECLINED"]
+    assert len(matched) == 1
+    assert matched[0]["rx_status"] == "RETURNED_TO_ENTRY"
+    assert "days_supply" in matched[0]["flagged_fields_json"]
