@@ -4,14 +4,16 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+
 import pytest
 from playwright.sync_api import sync_playwright
-from pytest_bdd import given, parsers, scenario, then, when
+from pytest_bdd import given, scenario, then, when
 
+from config import load_config
 from pages.data_entry_page import DataEntryPage
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-APP_URL = "http://localhost:8501"
+CFG = load_config()
 
 
 def _wait_for_server(url: str, timeout_sec: float = 20.0):
@@ -31,15 +33,25 @@ def app_server():
     env = os.environ.copy()
     env.setdefault("GEMINI_API_KEY", "test-key-for-ui-validation")
     proc = subprocess.Popen(
-        [sys.executable, "-m", "streamlit", "run", str(ROOT_DIR / "app.py"), "--server.headless", "true", "--server.port", "8501"],
+        [
+            sys.executable,
+            "-m",
+            "streamlit",
+            "run",
+            str(ROOT_DIR / "app.py"),
+            "--server.headless",
+            "true",
+            "--server.port",
+            "8501",
+        ],
         cwd=str(ROOT_DIR),
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
     try:
-        _wait_for_server(APP_URL)
-        yield APP_URL
+        _wait_for_server(CFG.app_url)
+        yield CFG.app_url
     finally:
         proc.terminate()
         proc.wait(timeout=10)
@@ -48,13 +60,19 @@ def app_server():
 @pytest.fixture
 def ui_context(app_server):
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(headless=CFG.headless)
         page = browser.new_page()
-        ctx = {"page": page, "entry": DataEntryPage(page, app_server)}
+        page.set_default_timeout(CFG.default_timeout_ms)
+        ctx = {
+            "page": page,
+            "entry": DataEntryPage(page, app_server, timeout_ms=CFG.default_timeout_ms),
+        }
         yield ctx
         browser.close()
 
 
+@pytest.mark.e2e
+@pytest.mark.regression
 @scenario("features/rx_entry_workflow.feature", "Blank form submission is blocked with a clear validation message")
 def test_blank_form_validation():
     pass
