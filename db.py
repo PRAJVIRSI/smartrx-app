@@ -16,11 +16,14 @@ def _clean_str(val) -> str:
 
 
 def get_db_url() -> str:
-    if "DATABASE_URL" in st.secrets:
-        return str(st.secrets["DATABASE_URL"]).strip()
     env_url = os.environ.get("DATABASE_URL", "").strip()
     if env_url:
         return env_url
+    try:
+        if "DATABASE_URL" in st.secrets:
+            return str(st.secrets["DATABASE_URL"]).strip()
+    except Exception:
+        pass
     raise RuntimeError("Missing DATABASE_URL in st.secrets or environment variables.")
 
 
