@@ -330,21 +330,35 @@ if st.session_state.app_mode == "Data Entry":
             key="data_entry_uploader",
         )
 
+        if st.button("🧪 Load Demo Prescription", use_container_width=True, key="load_demo_rx_btn"):
+            try:
+                with Image.open("Demo_Prescription.jpeg") as demo_img:
+                    st.session_state.uploaded_image_obj = demo_img.copy()
+                st.session_state.uploaded_image_name = "Demo_Prescription.jpeg"
+                st.rerun()
+            except FileNotFoundError:
+                st.warning("Demo_Prescription.jpeg not found in repository root.")
+
         extract_clicked = False
         if uploaded_file is not None:
             if (
                 st.session_state.uploaded_image_obj is None
                 or st.session_state.uploaded_image_name != uploaded_file.name
             ):
-                st.session_state.uploaded_image_obj = Image.open(uploaded_file)
+                with Image.open(uploaded_file) as up_img:
+                    st.session_state.uploaded_image_obj = up_img.copy()
                 st.session_state.uploaded_image_name = uploaded_file.name
             st.image(st.session_state.uploaded_image_obj, caption="Active Script View (Page 1 of 1)", use_container_width=True)
             extract_clicked = st.button("🚀 AI Parse & Intelligent Translate", type="primary", use_container_width=True)
         elif st.session_state.uploaded_image_obj is not None:
-            st.image(st.session_state.uploaded_image_obj, caption="Active Script View (Cached)", use_container_width=True)
+            st.image(
+                st.session_state.uploaded_image_obj,
+                caption=f"Active Script View ({st.session_state.uploaded_image_name or 'Loaded'})",
+                use_container_width=True,
+            )
             extract_clicked = st.button("🚀 Re-run AI Parse", type="secondary", use_container_width=True)
         else:
-            st.info("Upload a prescription image to load document view and trigger intelligent extraction.")
+            st.info("Upload a prescription image or click Load Demo Prescription to trigger intelligent extraction.")
 
         if extract_clicked and st.session_state.uploaded_image_obj is not None:
             image_to_process = prepare_image_for_vision(st.session_state.uploaded_image_obj, max_side=1024)
