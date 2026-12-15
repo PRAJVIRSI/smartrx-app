@@ -1,17 +1,14 @@
-name: QA Automation Suite
+name: SmartRx QA Suite
 
 on:
   push:
-    branches: ["**"]
+    branches: [ main ]
   pull_request:
-    branches: ["**"]
+    branches: [ main ]
 
 jobs:
-  unit-and-api-qa:
+  qa-suite:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: qa-automation
 
     services:
       postgres:
@@ -24,9 +21,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd pg_isready
-          --health-interval 5s
+          --health-interval 10s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 5
 
     steps:
       - name: Checkout repository
@@ -35,22 +32,25 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-qa.txt
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f qa-automation/requirements-qa.txt ]; then pip install -r qa-automation/requirements-qa.txt; fi
+          pip install fastapi uvicorn playwright axe-playwright-python pytest pytest-bdd
+          python -m playwright install --with-deps chromium
 
-      - name: Run unit, boundary, contract, and Postgres checks
+      - name: Run unit, boundary, contract, FastAPI, resilience, and a11y checks
         env:
           DATABASE_URL: postgresql://qa_user:qa_password@localhost:5432/smartrx_qa
         run: |
-          pytest test_clinical_and_db.py test_api_contract_and_schema.py test_prod_smoke.py -v --junitxml=junit-qa.xml
+          pytest qa-automation/test_clinical_and_db.py qa-automation/test_api_contract_and_schema.py qa-automation/test_rx_fastapi.py qa-automation/test_resilience_and_a11y.py -v --junitxml=automation/junit-qa.xml
 
       - name: Upload JUnit test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: qa-test-results
-          path: qa-automation/junit-qa.xml
+          name: test-results
+          path: automation/junit-qa.xml

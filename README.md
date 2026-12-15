@@ -1,34 +1,36 @@
 # SmartRx
 
-Pharmacy data entry and data verification (DV) prototype built with Python, Streamlit, and PostgreSQL.
+[![SmartRx QA Suite](https://github.com/PRAJVIRSI/smartrx-app/actions/workflows/qa-suite.yml/badge.svg)](https://github.com/PRAJVIRSI/smartrx-app/actions/workflows/qa-suite.yml)
 
-## Overview
+Pharmacy data entry and data verification (DV) prototype and QA automation suite built with Python, Streamlit, FastAPI, Playwright, and PostgreSQL.
 
-- **Data Entry (`app.py`):** Upload a prescription image, extract fields into the form, translate SIG shorthand into label text, and validate quantities and the 100-day supply cap before queueing.
-- **Data Verification (`app.py`, `agent.py`):** Review entered fields next to the source image, run deterministic math/cap checks and patient fill history lookups, generate a triage brief, run vision auto-audit, and accept or return items with flagged fields and notes.
-- **Database & Audit Log (`db.py`):** Persists records in PostgreSQL (`patients`, `dispensations`, `verification_logs`) and generates draft HL7 FHIR R4 `MedicationDispense` payloads.
+## Architecture
 
-## Tech Stack
-
-- Python, Streamlit, Pillow
-- `google-genai` (`gemini-3.8-flash` primary, `gemini-3.5-flash-lite` fallback on transient errors/rate limits)
-- PostgreSQL with `psycopg`
+- **Streamlit UI (`app.py`, `Demo_Prescription.jpeg`):** Prescription intake, 1-click demo load, SIG translation, and verification workspace.
+- **Gemini Vision Agent (`agent.py`):** Extracts prescription fields, runs vision auto-audit, and generates clinical triage briefs (`gemini-3.8-flash` primary with `gemini-3.5-flash-lite` fallback).
+- **Validation API (`api/main.py`):** FastAPI service enforcing `X-API-Key` authentication (`401`) and clinical boundary/quantity rules (`422`).
+- **Database & Audit Store (`db.py`):** Persists records in PostgreSQL (`patients`, `dispensations`, `verification_logs`) and builds draft HL7 FHIR R4 `MedicationDispense` payloads.
+- **QA Automation Suite (`qa-automation/`):** Pytest, `pytest-bdd`, Playwright (`APIRequestContext`, `page.route()`, POM), and `axe-core` accessibility checks.
 
 ## Setup
 
-```
-pip install streamlit pillow psycopg[binary] google-genai
+Install dependencies into your environment:
 
-```
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r qa-automation/requirements-qa.txt
+.\.venv\Scripts\python.exe -m pip install fastapi uvicorn pytest pytest-bdd playwright axe-playwright-python
+.\.venv\Scripts\playwright install chromium
 
-Add `GEMINI_API_KEY` and `DATABASE_URL` to `.streamlit/secrets.toml` or your environment variables, then run:
+Set `GEMINI_API_KEY` and `DATABASE_URL` in `.streamlit/secrets.toml` or environment variables, then run:
 
-```
 streamlit run app.py
 
-```
+## Running Tests
+
+pytest qa-automation/test_rx_fastapi.py -v
+pytest qa-automation/test_resilience_and_a11y.py -v
 
 ## Notes
 
 - Use sample or synthetic prescription images only.
-- AI output and triage briefs are meant to assist review, not replace clinical judgment.
+- AI output and triage briefs assist review and do not replace clinical judgment.
