@@ -16,19 +16,25 @@ Pharmacy data entry and data verification (DV) prototype and QA automation suite
 
 Install dependencies into your environment:
 
+```bash
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m pip install -r qa-automation/requirements-qa.txt
 .\.venv\Scripts\python.exe -m pip install fastapi uvicorn pytest pytest-bdd playwright axe-playwright-python
 .\.venv\Scripts\playwright install chromium
+```
 
 Set `GEMINI_API_KEY` and `DATABASE_URL` in `.streamlit/secrets.toml` or environment variables, then run:
 
+```bash
 streamlit run app.py
+```
 
 ## Running Tests
 
+```bash
 pytest qa-automation/test_rx_fastapi.py -v
 pytest qa-automation/test_resilience_and_a11y.py -v
+```
 
 ## Notes
 
