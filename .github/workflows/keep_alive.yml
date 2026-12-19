@@ -12,7 +12,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Install Playwright
         run: |
@@ -26,7 +26,7 @@ jobs:
           with sync_playwright() as p:
               browser = p.chromium.launch()
               page = browser.new_page()
-              page.goto('https://your-app-name.streamlit.app', wait_until='networkidle', timeout=60000)
+              page.goto('https://smartrxapp.streamlit.app/', wait_until='networkidle', timeout=60000)
               page.wait_for_timeout(5000)
               browser.close()
           "
