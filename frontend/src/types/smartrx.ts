@@ -15,9 +15,8 @@ export type WorkflowStage =
   | 'Adjudication'
   | 'Filling'
   | 'Product Check'
-  | 'Packaging'
-  | 'Counseling'
-  | 'Pickup';
+  | 'Pickup'
+  | 'Counselling';
 
 export const WORKFLOW_STAGES: WorkflowStage[] = [
   'Intake',
@@ -27,27 +26,38 @@ export const WORKFLOW_STAGES: WorkflowStage[] = [
   'Adjudication',
   'Filling',
   'Product Check',
-  'Packaging',
-  'Counseling',
   'Pickup',
+  'Counselling',
 ];
 
 export const ROLE_ALLOWED_STAGES: Record<UserRole, WorkflowStage[]> = {
-  'Pharmacy Owner': WORKFLOW_STAGES,
-  'Pharmacy Manager': WORKFLOW_STAGES,
-  Pharmacist: WORKFLOW_STAGES,
+  'Pharmacy Owner': [...WORKFLOW_STAGES],
+  'Pharmacy Manager': [...WORKFLOW_STAGES],
+  Pharmacist: [...WORKFLOW_STAGES],
   'Pharmacy Technician': [
     'Intake',
     'Data Entry',
     'Data Verification',
+    'Adjudication',
     'Filling',
     'Product Check',
-    'Packaging',
     'Pickup',
   ],
-  'Pharmacy Assistant': ['Intake', 'Data Entry', 'Filling', 'Pickup'],
-  'Pharmacy Intern': ['Intake', 'Data Entry', 'Filling', 'Clinical Verification', 'Pickup'],
-  'Pharmacy Student': ['Intake', 'Data Entry', 'Filling', 'Clinical Verification', 'Pickup'],
+  'Pharmacy Intern': [...WORKFLOW_STAGES],
+  'Pharmacy Student': [
+    'Intake',
+    'Data Entry',
+    'Data Verification',
+    'Filling',
+    'Pickup',
+  ],
+  'Pharmacy Assistant': [
+    'Intake',
+    'Data Entry',
+    'Adjudication',
+    'Filling',
+    'Pickup',
+  ],
 };
 
 export interface StaffUser {
@@ -62,16 +72,15 @@ export interface StaffUser {
 }
 
 export interface RxFields {
-  // Patient Info
   patientName: string;
   dob: string;
-  // Prescriber Info
+  patientHcn?: string;
+  patientAddress?: string;
   prescriberName: string;
   cpsoLicense: string;
   clinicAddress: string;
   phone: string;
   fax: string;
-  // Medication & SIG
   rxNumber: string;
   drugName: string;
   din: string;
@@ -79,16 +88,14 @@ export interface RxFields {
   dosageForm: string;
   sigShorthand: string;
   sigTranslated: string;
-  // Dispensing & Quantities
   prescribedQty: string;
   refills: string;
+  totalQty: string;
   txQty: string;
   daysSupply: string;
   intervalDays: string;
-  totalQty: string;
   qtyRemaining: string;
   refillsRemaining: string;
-  // Dates
   writtenDate: string;
   serviceDate: string;
   expiryDate: string;
@@ -101,14 +108,25 @@ export interface ClinicalAlert {
   detail: string;
 }
 
-export interface HistoryEntry {
+export interface HistoryEvent {
   id: string;
   at: string;
   stage: WorkflowStage;
   action: string;
   actor: string;
-  role: UserRole | 'System';
+  role: string;
   note: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  timestamp: string;
+  rxNumber: string;
+  stage: WorkflowStage;
+  action: string;
+  details: string;
+  performedBy: string;
+  role: string;
 }
 
 export interface RxRecord {
@@ -122,6 +140,7 @@ export interface RxRecord {
   productCheckedBy?: string;
   pickedUpBy?: string;
   pickupRecipient?: string;
+  counselledBy?: string;
   patientProfile: {
     allergies: string[];
     activeMeds: string[];
@@ -130,16 +149,5 @@ export interface RxRecord {
   groundTruth: RxFields;
   fields: RxFields;
   alerts: ClinicalAlert[];
-  history: HistoryEntry[];
-}
-
-export interface AuditEvent {
-  id: string;
-  timestamp: string;
-  rxNumber: string;
-  stage: WorkflowStage;
-  action: string;
-  details: string;
-  performedBy: string;
-  role: UserRole;
+  history: HistoryEvent[];
 }

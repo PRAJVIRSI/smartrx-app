@@ -143,6 +143,7 @@ export const App: React.FC = () => {
   const [declineNote, setDeclineNote] = useState<string>('');
   const [showDeclineBox, setShowDeclineBox] = useState<boolean>(false);
   const [pickupRecipient, setPickupRecipient] = useState('Patient (In-Person)');
+  const [overrideWarnedByRx, setOverrideWarnedByRx] = useState<Record<string, boolean>>({});
   const [verificationByRx, setVerificationByRx] = useState<
     Record<string, ReturnType<typeof verifyFieldsAgainstImage>>
   >({});
@@ -412,6 +413,7 @@ export const App: React.FC = () => {
           nextFields.expiryDate = addTwoYearsIso(anchor);
         }
         const updated = { ...item, fields: nextFields, dataVerifiedBy: undefined };
+        setOverrideWarnedByRx((o) => ({ ...o, [rxId]: false }));
         updated.alerts = runClinicalEngine(updated);
         return updated;
       })
@@ -425,14 +427,22 @@ export const App: React.FC = () => {
       return;
     }
 
-    const report = verifyFieldsAgainstImage(rx.fields, rx.groundTruth);
-    if (
-      (rx.stage === 'Data Entry' || rx.stage === 'Data Verification' || target === 'Clinical Verification') &&
-      (!report.passed || Object.keys(validateRxFields(rx.fields)).length > 0)
-    ) {
-      setVerificationByRx((prev) => ({ ...prev, [rx.id]: report }));
-      notify(`Blocked: ${report.details.length} mismatch(es) vs Rx image — fix before advancing`, 'error');
-      return;
+    let usedOverride = false;
+    if (rx.stage === 'Data Verification' && target === 'Clinical Verification') {
+      const report = verifyFieldsAgainstImage(rx.fields, rx.groundTruth);
+      const hasIssues = !report.passed || Object.keys(validateRxFields(rx.fields)).length > 0;
+      if (hasIssues) {
+        setVerificationByRx((prev) => ({ ...prev, [rx.id]: report }));
+        if (!overrideWarnedByRx[rx.id]) {
+          setOverrideWarnedByRx((prev) => ({ ...prev, [rx.id]: true }));
+          notify(
+            `Flagged ${report.details.length} discrepancy(s) vs Rx image. Review above — click Accept again to override AI & proceed.`,
+            'warn'
+          );
+          return;
+        }
+        usedOverride = true;
+      }
     }
 
     if (target === 'Adjudication' && !isPharmacist && rx.alerts.some((a) => a.severity === 'High')) {
@@ -449,8 +459,8 @@ export const App: React.FC = () => {
               stage: target,
               dataVerifiedBy: target === 'Clinical Verification' ? currentUser.fullName : item.dataVerifiedBy,
               clinicalVerifiedBy: target === 'Adjudication' ? currentUser.fullName : item.clinicalVerifiedBy,
-              productCheckedBy: target === 'Packaging' ? currentUser.fullName : item.productCheckedBy,
-              history: [{ id: `h-${Date.now()}`, at: now, stage: target, action: actionLabel, actor: currentUser.fullName, role: currentUser.role, note: `Moved to ${target}` }, ...item.history],
+              productCheckedBy: target === 'Pickup' ? currentUser.fullName : item.productCheckedBy,
+              history: [{ id: `h-${Date.now()}`, at: now, stage: target, action: actionLabel, actor: currentUser.fullName, role: currentUser.role, note: usedOverride ? `Moved to ${target} (AI discrepancy overridden by user)` : `Moved to ${target}` }, ...item.history],
             }
           : item
       )
@@ -1008,3 +1018,4 @@ export const App: React.FC = () => {
 };
 
 export default App;
+

@@ -49,6 +49,14 @@ const NUMERIC_KEYS = new Set<VerifiableFieldKey>([
   'refillsRemaining',
 ]);
 
+function stripOralRoute(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\b(by mouth|p\.?o\.?|orally|per os)\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function normalizeValue(key: VerifiableFieldKey, raw: string): string {
   const trimmed = raw.trim();
   if (NUMERIC_KEYS.has(key)) {
@@ -56,7 +64,11 @@ function normalizeValue(key: VerifiableFieldKey, raw: string): string {
     return Number.isFinite(n) ? String(n) : trimmed;
   }
   if (key === 'sigTranslated') {
-    return translateSigShorthand(trimmed).toLowerCase();
+    const expanded = translateSigShorthand(trimmed) || trimmed;
+    return stripOralRoute(expanded);
+  }
+  if (key === 'sigShorthand') {
+    return stripOralRoute(trimmed);
   }
   return trimmed.toLowerCase().replace(/\s+/g, ' ');
 }
