@@ -135,6 +135,8 @@ export interface RxRecord {
   sourceLabel: string;
   stage: WorkflowStage;
   isAutoEntered: boolean;
+  promiseTimeCode?: string;
+  dueAt?: string;
   dataVerifiedBy?: string;
   clinicalVerifiedBy?: string;
   productCheckedBy?: string;
@@ -151,3 +153,4 @@ export interface RxRecord {
   alerts: ClinicalAlert[];
   history: HistoryEvent[];
 }
+
