@@ -13,11 +13,42 @@ export type WorkflowStage =
   | 'Data Verification'
   | 'Clinical Verification'
   | 'Adjudication'
-  | 'Fulfillment'
-  | 'QualityCheck'
+  | 'Filling'
+  | 'Product Check'
   | 'Packaging'
   | 'Counseling'
-  | 'Outbox';
+  | 'Pickup';
+
+export const WORKFLOW_STAGES: WorkflowStage[] = [
+  'Intake',
+  'Data Entry',
+  'Data Verification',
+  'Clinical Verification',
+  'Adjudication',
+  'Filling',
+  'Product Check',
+  'Packaging',
+  'Counseling',
+  'Pickup',
+];
+
+export const ROLE_ALLOWED_STAGES: Record<UserRole, WorkflowStage[]> = {
+  'Pharmacy Owner': WORKFLOW_STAGES,
+  'Pharmacy Manager': WORKFLOW_STAGES,
+  Pharmacist: WORKFLOW_STAGES,
+  'Pharmacy Technician': [
+    'Intake',
+    'Data Entry',
+    'Data Verification',
+    'Filling',
+    'Product Check',
+    'Packaging',
+    'Pickup',
+  ],
+  'Pharmacy Assistant': ['Intake', 'Data Entry', 'Filling', 'Pickup'],
+  'Pharmacy Intern': ['Intake', 'Data Entry', 'Filling', 'Clinical Verification', 'Pickup'],
+  'Pharmacy Student': ['Intake', 'Data Entry', 'Filling', 'Clinical Verification', 'Pickup'],
+};
 
 export interface StaffUser {
   id: string;
@@ -30,25 +61,7 @@ export interface StaffUser {
   active: boolean;
 }
 
-export interface AuditEvent {
-  id: string;
-  timestamp: string;
-  rxNumber: string;
-  action: string;
-  details: string;
-  performedBy: string;
-  role: UserRole;
-}
-
-export interface ClinicalAlert {
-  severity: 'High' | 'Moderate' | 'Info';
-  category: 'DDI' | 'Allergy' | 'Dose' | 'Duplicate' | 'Quantity' | 'Counseling';
-  title: string;
-  detail: string;
-}
-
-export interface RxRecord {
-  id: string;
+export interface RxFields {
   rxNumber: string;
   clinicName: string;
   clinicAddress: string;
@@ -60,29 +73,71 @@ export interface RxRecord {
   dob: string;
   gender: string;
   patientAddress: string;
-  allergies: string[];
-  existingMeds: string[];
   drugName: string;
   din: string;
   strength: string;
   dosageForm: string;
   sigShorthand: string;
   sigTranslated: string;
-  prescribedQty: number;
-  refills: number;
-  txQty: number;
-  daysSupply: number;
-  totalQty: number;
-  qtyRemaining: number;
-  refillsRemaining: number;
-  intervalDays: number;
-  imageUrl?: string;
-  isUploadedImage?: boolean;
+  prescribedQty: string;
+  refills: string;
+  txQty: string;
+  daysSupply: string;
+  totalQty: string;
+  qtyRemaining: string;
+  refillsRemaining: string;
+  intervalDays: string;
+  writtenDate: string;
+  serviceDate: string;
+  expiryDate: string;
+}
+
+export interface ClinicalAlert {
+  severity: 'High' | 'Moderate' | 'Info';
+  category: 'DDI' | 'Allergy' | 'Dose' | 'Duplicate' | 'Quantity';
+  title: string;
+  detail: string;
+}
+
+export interface HistoryEntry {
+  id: string;
+  at: string;
   stage: WorkflowStage;
-  dataEnteredBy?: string;
+  action: string;
+  actor: string;
+  role: UserRole | 'System';
+  note: string;
+}
+
+export interface RxRecord {
+  id: string;
+  sourceImageUrl: string;
+  sourceLabel: string;
+  stage: WorkflowStage;
+  isAutoEntered: boolean;
   dataVerifiedBy?: string;
   clinicalVerifiedBy?: string;
-  counselingCompletedBy?: string;
+  productCheckedBy?: string;
+  pickedUpBy?: string;
+  pickupRecipient?: string;
+  patientProfile: {
+    allergies: string[];
+    activeMeds: string[];
+    renalNote: string;
+  };
+  groundTruth: RxFields;
+  fields: RxFields;
   alerts: ClinicalAlert[];
-  history: { at: string; stage: string; actor: string; role: string; note: string }[];
+  history: HistoryEntry[];
+}
+
+export interface AuditEvent {
+  id: string;
+  timestamp: string;
+  rxNumber: string;
+  stage: WorkflowStage;
+  action: string;
+  details: string;
+  performedBy: string;
+  role: UserRole;
 }

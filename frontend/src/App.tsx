@@ -1,20 +1,16 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_USERS, SAMPLE_PRESCRIPTIONS, runClinicalEngine } from './data/samples';
-import { RxDocumentPreview } from './components/RxDocumentPreview';
-import type { AuditEvent, RxRecord, StaffUser, UserRole, WorkflowStage } from './types/smartrx';
-
-const STAGES: WorkflowStage[] = [
-  'Intake',
-  'Data Entry',
-  'Data Verification',
-  'Clinical Verification',
-  'Adjudication',
-  'Fulfillment',
-  'QualityCheck',
-  'Packaging',
-  'Counseling',
-  'Outbox',
-];
+import { buildSamplePrescriptions, DEFAULT_USERS, renderPrescriptionImageDataUrl, runClinicalEngine } from './data/samples';
+import { addTwoYearsIso, emptyFields, todayIso, validateRxFields } from './utils/validation';
+import {
+  ROLE_ALLOWED_STAGES,
+  WORKFLOW_STAGES,
+  type AuditEvent,
+  type RxFields,
+  type RxRecord,
+  type StaffUser,
+  type UserRole,
+  type WorkflowStage,
+} from './types/smartrx';
 
 const ROLES: UserRole[] = [
   'Pharmacy Owner',
@@ -27,92 +23,89 @@ const ROLES: UserRole[] = [
 ];
 
 const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
-type TabKey = 'workflow' | 'kpi' | 'audit' | 'users';
-
-function makeInitialRx(): RxRecord[] {
-  return SAMPLE_PRESCRIPTIONS.map((s) => {
-    const base: RxRecord = {
-      ...s,
-      stage: 'Intake',
-      alerts: [],
-      history: [{ at: new Date().toLocaleTimeString(), stage: 'Intake', actor: 'e-Rx Gateway', role: 'System', note: 'Received into Intake queue' }],
-    };
-    return { ...base, alerts: runClinicalEngine(base) };
-  });
-}
+type NavTab = 'workflow' | 'pickup' | 'kpi' | 'audit' | 'users';
 
 export const App: React.FC = () => {
-  // Persistent staff users & session
   const [users, setUsers] = useState<StaffUser[]>(() => {
-    const saved = localStorage.getItem('smartrx_users_v2');
+    const saved = localStorage.getItem('smartrx_users_v3');
     return saved ? (JSON.parse(saved) as StaffUser[]) : DEFAULT_USERS;
   });
   const [currentUser, setCurrentUser] = useState<StaffUser | null>(null);
-  const [loginTime, setLoginTime] = useState<number>(0);
-  const [isPinLocked, setIsPinLocked] = useState<boolean>(false);
+  const [sessionStart, setSessionStart] = useState<number>(0);
+  const [pinLocked, setPinLocked] = useState<boolean>(false);
 
-  // Auth form states
+  // Login / PIN
   const [username, setUsername] = useState('manager');
   const [password, setPassword] = useState('password123');
   const [pinInput, setPinInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // App state
-  const [activeTab, setActiveTab] = useState<TabKey>('workflow');
-  const [rxList, setRxList] = useState<RxRecord[]>(() => makeInitialRx());
-  const [selectedRxId, setSelectedRxId] = useState<string>('sample-1');
+  // Workstation
+  const [activeTab, setActiveTab] = useState<NavTab>('workflow');
+  const [rxList, setRxList] = useState<RxRecord[]>(() => buildSamplePrescriptions());
+  const [selectedId, setSelectedId] = useState<string>('rx-maple-1');
   const [auditLog, setAuditLog] = useState<AuditEvent[]>([]);
   const [toast, setToast] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [pickupRecipient, setPickupRecipient] = useState('Patient (In-Person)');
+  const uploadRef = useRef<HTMLInputElement>(null);
+  const scanRef = useRef<HTMLInputElement>(null);
 
-  // Admin create user form
-  const [newUser, setNewUser] = useState({
+  // Admin User Management
+  const [userForm, setUserForm] = useState({
     fullName: '',
     username: '',
     password: 'password123',
-    pin: '1234',
+    pin: '7777',
     role: 'Pharmacy Assistant' as UserRole,
     licenseNumber: '',
   });
+  const [resetTargetId, setResetTargetId] = useState<string>('');
+  const [resetPassword, setResetPassword] = useState<string>('newpass123');
 
   useEffect(() => {
-    localStorage.setItem('smartrx_users_v2', JSON.stringify(users));
+    localStorage.setItem('smartrx_users_v3', JSON.stringify(users));
   }, [users]);
 
-  // Enforce 12-hour PIN re-auth window
   useEffect(() => {
-    if (!currentUser || isPinLocked) return;
-    const timer = setInterval(() => {
-      if (Date.now() - loginTime > TWELVE_HOURS_MS) {
-        setIsPinLocked(true);
+    if (!currentUser || pinLocked) return;
+    const interval = setInterval(() => {
+      if (Date.now() - sessionStart > TWELVE_HOURS_MS) {
+        setPinLocked(true);
       }
     }, 30_000);
-    return () => clearInterval(timer);
-  }, [currentUser, loginTime, isPinLocked]);
+    return () => clearInterval(interval);
+  }, [currentUser, sessionStart, pinLocked]);
 
   const notify = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 4000);
+    setTimeout(() => setToast(null), 4200);
   };
 
   const isAdmin = currentUser?.role === 'Pharmacy Owner' || currentUser?.role === 'Pharmacy Manager';
-  const isPharmacistLevel =
+  const isPharmacist =
     currentUser?.role === 'Pharmacy Owner' ||
     currentUser?.role === 'Pharmacy Manager' ||
     currentUser?.role === 'Pharmacist';
+  const allowedStages = currentUser ? ROLE_ALLOWED_STAGES[currentUser.role] : [];
 
   const selectedRx = useMemo(
-    () => rxList.find((r) => r.id === selectedRxId) ?? rxList[0] ?? null,
-    [rxList, selectedRxId]
+    () => rxList.find((r) => r.id === selectedId) ?? rxList[0] ?? null,
+    [rxList, selectedId]
   );
 
-  const logAction = (rxNumber: string, action: string, details: string) => {
+  const fieldErrors = useMemo(
+    () => (selectedRx ? validateRxFields(selectedRx.fields) : {}),
+    [selectedRx]
+  );
+
+  const recordAudit = (rxNumber: string, stage: WorkflowStage, action: string, details: string) => {
     if (!currentUser) return;
     setAuditLog((prev) => [
       {
         id: `aud-${Date.now()}-${prev.length + 1}`,
         timestamp: new Date().toLocaleString(),
         rxNumber,
+        stage,
         action,
         details,
         performedBy: currentUser.fullName,
@@ -124,18 +117,18 @@ export const App: React.FC = () => {
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    const found = users.find(
+    const match = users.find(
       (u) => u.active && u.username.toLowerCase() === username.trim().toLowerCase() && u.password === password
     );
-    if (!found) {
+    if (!match) {
       setAuthError('Invalid username or password.');
       return;
     }
-    setCurrentUser(found);
-    setLoginTime(Date.now());
-    setIsPinLocked(false);
+    setCurrentUser(match);
+    setSessionStart(Date.now());
+    setPinLocked(false);
     setAuthError(null);
-    notify(`Signed in as ${found.fullName} (${found.role}). 12-hour PIN window active.`);
+    notify(`Signed in as ${match.fullName} (${match.role}). 12-hour PIN window active.`);
   };
 
   const handlePinUnlock = (e: React.FormEvent) => {
@@ -145,65 +138,50 @@ export const App: React.FC = () => {
       setAuthError('Incorrect 4-digit PIN.');
       return;
     }
-    setLoginTime(Date.now());
-    setIsPinLocked(false);
+    setSessionStart(Date.now());
+    setPinLocked(false);
     setPinInput('');
     setAuthError(null);
-    notify(`Workstation unlocked by ${currentUser.fullName}.`);
+    notify(`Unlocked by ${currentUser.fullName}.`);
   };
 
-  const handleUploadRxImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileIntake = (e: React.ChangeEvent<HTMLInputElement>, sourceKind: 'Upload' | 'Scan') => {
     const file = e.target.files?.[0];
     if (!file || !currentUser) return;
     const url = URL.createObjectURL(file);
-    const id = `upload-${Date.now()}`;
+    const id = `img-${Date.now()}`;
+    const blank = emptyFields();
+    const sampleTruth = buildSamplePrescriptions()[0].groundTruth;
     const newRx: RxRecord = {
       id,
-      rxNumber: `RX-${Math.floor(890000 + Math.random() * 99999)}`,
-      clinicName: 'Uploaded Prescription',
-      clinicAddress: 'Pending OCR Verification',
-      prescriberName: 'Pending Auto Data Entry',
-      cpsoLicense: '—',
-      phone: '—',
-      fax: '—',
-      patientName: 'Pending Auto Data Entry',
-      dob: '1990-01-01',
-      gender: '—',
-      patientAddress: '—',
-      allergies: ['NKDA'],
-      existingMeds: [],
-      drugName: 'Pending Extraction',
-      din: '—',
-      strength: '—',
-      dosageForm: '—',
-      sigShorthand: '—',
-      sigTranslated: 'Pending Auto Data Entry',
-      prescribedQty: 30,
-      refills: 0,
-      txQty: 30,
-      daysSupply: 30,
-      totalQty: 30,
-      qtyRemaining: 0,
-      refillsRemaining: 0,
-      intervalDays: 30,
-      imageUrl: url,
-      isUploadedImage: true,
+      sourceImageUrl: url,
+      sourceLabel: `${sourceKind}: ${file.name}`,
       stage: 'Intake',
+      isAutoEntered: false,
+      patientProfile: {
+        allergies: ['NKDA'],
+        activeMeds: ['Clarithromycin 500 mg PO BID'],
+        renalNote: 'Pending profile verification',
+      },
+      groundTruth: { ...sampleTruth, rxNumber: `RX-${Math.floor(900000 + Math.random() * 99999)}` },
+      fields: blank,
       alerts: [],
       history: [
         {
+          id: `h-${id}-0`,
           at: new Date().toLocaleTimeString(),
           stage: 'Intake',
+          action: `${sourceKind} Intake`,
           actor: currentUser.fullName,
           role: currentUser.role,
-          note: `Uploaded/scanned Rx image (${file.name})`,
+          note: `Added ${file.name}; fields intentionally blank until Auto Data Entry or manual entry.`,
         },
       ],
     };
     setRxList((prev) => [newRx, ...prev]);
-    setSelectedRxId(id);
-    logAction(newRx.rxNumber, 'Image Intake', `Uploaded ${file.name}`);
-    notify(`Uploaded ${file.name} into Intake.`);
+    setSelectedId(id);
+    recordAudit(newRx.groundTruth.rxNumber, 'Intake', `${sourceKind} Rx`, file.name);
+    notify(`${sourceKind}ed ${file.name} into Intake (blank fields ready).`);
   };
 
   const handleAutoDataEntry = (rx: RxRecord) => {
@@ -212,58 +190,61 @@ export const App: React.FC = () => {
     setRxList((prev) =>
       prev.map((item) => {
         if (item.id !== rx.id) return item;
+        const nextStage: WorkflowStage = allowedStages.includes('Data Entry') ? 'Data Entry' : item.stage;
         const updated: RxRecord = {
           ...item,
-          stage: item.stage === 'Intake' ? 'Data Entry' : item.stage,
-          dataEnteredBy: currentUser.fullName,
+          fields: { ...item.groundTruth },
+          isAutoEntered: true,
+          stage: nextStage,
           history: [
-            { at: now, stage: 'Data Entry', actor: currentUser.fullName, role: currentUser.role, note: 'One-click Auto Data Entry completed' },
+            {
+              id: `h-${Date.now()}`,
+              at: now,
+              stage: nextStage,
+              action: 'Auto Data Entry',
+              actor: currentUser.fullName,
+              role: currentUser.role,
+              note: 'Populated all Rx fields from image OCR and moved to Data Entry.',
+            },
             ...item.history,
           ],
         };
-        if (item.isUploadedImage && item.patientName === 'Pending Auto Data Entry') {
-          const sample = SAMPLE_PRESCRIPTIONS[0];
-          Object.assign(updated, {
-            clinicName: sample.clinicName,
-            clinicAddress: sample.clinicAddress,
-            prescriberName: sample.prescriberName,
-            cpsoLicense: sample.cpsoLicense,
-            phone: sample.phone,
-            fax: sample.fax,
-            patientName: sample.patientName,
-            dob: sample.dob,
-            gender: sample.gender,
-            patientAddress: sample.patientAddress,
-            allergies: sample.allergies,
-            existingMeds: sample.existingMeds,
-            drugName: sample.drugName,
-            din: sample.din,
-            strength: sample.strength,
-            dosageForm: sample.dosageForm,
-            sigShorthand: sample.sigShorthand,
-            sigTranslated: sample.sigTranslated,
-            prescribedQty: sample.prescribedQty,
-            refills: sample.refills,
-            txQty: sample.txQty,
-            daysSupply: sample.daysSupply,
-            totalQty: sample.totalQty,
-            qtyRemaining: sample.qtyRemaining,
-            refillsRemaining: sample.refillsRemaining,
-            intervalDays: sample.intervalDays,
-          });
-        }
         updated.alerts = runClinicalEngine(updated);
         return updated;
       })
     );
-    logAction(rx.rxNumber, 'Auto Data Entry', `All fields populated & cross-checked`);
+    recordAudit(rx.groundTruth.rxNumber, 'Data Entry', 'Auto Data Entry', 'Parsed image into validated fields');
     notify(`Auto Data Entry completed by ${currentUser.fullName}.`);
   };
 
-  const handleAdvance = (rx: RxRecord, targetStage: WorkflowStage, note?: string) => {
+  const updateField = (rxId: string, key: keyof RxFields, value: string) => {
+    setRxList((prev) =>
+      prev.map((item) => {
+        if (item.id !== rxId) return item;
+        const nextFields = { ...item.fields, [key]: value };
+        if (key === 'writtenDate' || key === 'serviceDate') {
+          const anchor = key === 'serviceDate' ? value : nextFields.serviceDate || value;
+          nextFields.expiryDate = addTwoYearsIso(anchor);
+        }
+        const updated = { ...item, fields: nextFields };
+        updated.alerts = runClinicalEngine(updated);
+        return updated;
+      })
+    );
+  };
+
+  const handleMoveToStage = (rx: RxRecord, target: WorkflowStage) => {
     if (!currentUser) return;
-    if (targetStage === 'Adjudication' && !isPharmacistLevel && rx.alerts.some((a) => a.severity === 'High')) {
-      notify('High-severity clinical alert requires a Pharmacist, Manager, or Owner to verify/override.');
+    if (!allowedStages.includes(target)) {
+      notify(`Access denied: ${currentUser.role} cannot access ${target}.`);
+      return;
+    }
+    if (target === 'Clinical Verification' && Object.keys(validateRxFields(rx.fields)).length > 0) {
+      notify('Fix highlighted field validation errors before Data/Clinical Verification.');
+      return;
+    }
+    if (target === 'Adjudication' && !isPharmacist && rx.alerts.some((a) => a.severity === 'High')) {
+      notify('High-severity clinical alert requires a Pharmacist, Manager, or Owner.');
       return;
     }
     const now = new Date().toLocaleTimeString();
@@ -272,89 +253,122 @@ export const App: React.FC = () => {
         if (item.id !== rx.id) return item;
         return {
           ...item,
-          stage: targetStage,
-          dataVerifiedBy: targetStage === 'Clinical Verification' ? currentUser.fullName : item.dataVerifiedBy,
-          clinicalVerifiedBy: targetStage === 'Adjudication' ? currentUser.fullName : item.clinicalVerifiedBy,
-          counselingCompletedBy: targetStage === 'Outbox' ? currentUser.fullName : item.counselingCompletedBy,
-          alerts: runClinicalEngine(item),
+          stage: target,
+          dataVerifiedBy: target === 'Clinical Verification' ? currentUser.fullName : item.dataVerifiedBy,
+          clinicalVerifiedBy: target === 'Adjudication' ? currentUser.fullName : item.clinicalVerifiedBy,
+          productCheckedBy: target === 'Packaging' ? currentUser.fullName : item.productCheckedBy,
           history: [
-            { at: now, stage: targetStage, actor: currentUser.fullName, role: currentUser.role, note: note ?? `Moved to ${targetStage}` },
+            {
+              id: `h-${Date.now()}`,
+              at: now,
+              stage: target,
+              action: `Stage → ${target}`,
+              actor: currentUser.fullName,
+              role: currentUser.role,
+              note: `Transitioned to ${target}`,
+            },
             ...item.history,
           ],
         };
       })
     );
-    logAction(rx.rxNumber, `Stage → ${targetStage}`, note ?? `Advanced by ${currentUser.fullName}`);
-    notify(`${rx.rxNumber} moved to ${targetStage} by ${currentUser.fullName}.`);
+    recordAudit(rx.fields.rxNumber || rx.groundTruth.rxNumber, target, 'Stage Transition', `Moved to ${target}`);
+    notify(`${rx.fields.rxNumber || rx.groundTruth.rxNumber} → ${target} (${currentUser.fullName}).`);
+  };
+
+  const handleCompletePickup = (rx: RxRecord) => {
+    if (!currentUser) return;
+    const now = new Date().toLocaleTimeString();
+    setRxList((prev) =>
+      prev.map((item) =>
+        item.id === rx.id
+          ? {
+              ...item,
+              pickedUpBy: currentUser.fullName,
+              pickupRecipient,
+              history: [
+                {
+                  id: `h-${Date.now()}`,
+                  at: now,
+                  stage: 'Pickup',
+                  action: 'Pickup Released',
+                  actor: currentUser.fullName,
+                  role: currentUser.role,
+                  note: `Released to ${pickupRecipient}`,
+                },
+                ...item.history,
+              ],
+            }
+          : item
+      )
+    );
+    recordAudit(rx.fields.rxNumber || rx.groundTruth.rxNumber, 'Pickup', 'Dispensed / Picked Up', `Recipient: ${pickupRecipient}`);
+    notify(`Pickup completed by ${currentUser.fullName}.`);
   };
 
   const handleCreateUser = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAdmin || !newUser.fullName.trim() || !newUser.username.trim()) return;
+    if (!isAdmin || !userForm.fullName.trim() || !userForm.username.trim()) return;
     const created: StaffUser = {
       id: `u-${Date.now()}`,
-      fullName: newUser.fullName.trim(),
-      username: newUser.username.trim().toLowerCase(),
-      password: newUser.password,
-      pin: newUser.pin.slice(0, 4) || '1234',
-      role: newUser.role,
-      licenseNumber: newUser.licenseNumber.trim() || undefined,
+      fullName: userForm.fullName.trim(),
+      username: userForm.username.trim().toLowerCase(),
+      password: userForm.password,
+      pin: userForm.pin.padEnd(4, '0').slice(0, 4),
+      role: userForm.role,
+      licenseNumber: userForm.licenseNumber.trim() || undefined,
       active: true,
     };
     setUsers((prev) => [...prev, created]);
-    logAction('SYSTEM', 'User Created', `${created.fullName} (${created.role})`);
-    setNewUser({ fullName: '', username: '', password: 'password123', pin: '1234', role: 'Pharmacy Assistant', licenseNumber: '' });
-    notify(`Created user ${created.fullName} (${created.role}).`);
+    recordAudit('ADMIN', 'Intake', 'User Created', `${created.fullName} (${created.role})`);
+    setUserForm({ fullName: '', username: '', password: 'password123', pin: '7777', role: 'Pharmacy Assistant', licenseNumber: '' });
+    notify(`Created ${created.fullName}.`);
   };
 
-  // --- LOGIN SCREEN ---
+  const handleResetPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !resetTargetId || !resetPassword.trim()) return;
+    setUsers((prev) => prev.map((u) => (u.id === resetTargetId ? { ...u, password: resetPassword.trim() } : u)));
+    const target = users.find((u) => u.id === resetTargetId);
+    recordAudit('ADMIN', 'Intake', 'Password Reset', `Reset password for ${target?.fullName ?? resetTargetId}`);
+    notify(`Password updated for ${target?.fullName ?? 'user'}.`);
+  };
+
   if (!currentUser) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-900 px-4 py-10">
-        <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-white p-8 shadow-2xl">
-          <div className="mb-6 text-center">
-            <p className="text-xs font-bold uppercase tracking-widest text-teal-700">SmartRx Enterprise v2</p>
-            <h1 className="mt-1 text-2xl font-bold text-slate-900">Pharmacy Workstation Sign In</h1>
-            <p className="mt-1 text-xs text-slate-500">12-hour PIN re-authentication enabled for clinical accountability</p>
-          </div>
-          <form onSubmit={handleLogin} className="space-y-4">
+      <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6">
+        <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-white p-8 shadow-2xl">
+          <p className="text-xs font-bold uppercase tracking-widest text-teal-700">SmartRx Enterprise v2</p>
+          <h1 className="mt-1 text-2xl font-bold text-slate-900">Pharmacy Workstation Login</h1>
+          <p className="mt-1 text-xs text-slate-500">RBAC stages · 12-hour PIN re-authentication · Full audit trail</p>
+          <form onSubmit={handleLogin} className="mt-6 space-y-4">
             <label className="block text-xs font-semibold text-slate-700">
               Username
-              <input
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-              />
+              <input value={username} onChange={(e) => setUsername(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </label>
             <label className="block text-xs font-semibold text-slate-700">
               Password
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-              />
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </label>
-            {authError && <p className="text-xs font-medium text-rose-600">{authError}</p>}
+            {authError && <p className="text-xs font-semibold text-rose-600">{authError}</p>}
             <button type="submit" className="w-full rounded-lg bg-teal-700 py-2.5 text-sm font-semibold text-white hover:bg-teal-800">
-              Sign In to Workstation
+              Sign In
             </button>
           </form>
-          <div className="mt-6 rounded-xl bg-slate-50 p-3 text-[11px] text-slate-600">
-            <p className="font-semibold text-slate-800">Demo Accounts (password: <code className="font-mono">password123</code>)</p>
-            <p className="mt-1">Owner: <code>owner</code> (PIN 1111) · Manager: <code>manager</code> (PIN 2222) · RPh: <code>rph</code> (PIN 3333) · Tech: <code>tech</code> (PIN 4444) · Asst: <code>assistant</code> (PIN 5555)</p>
+          <div className="mt-5 rounded-xl bg-slate-50 p-3 text-[11px] text-slate-600">
+            <p className="font-bold text-slate-800">Demo Staff (password: <code className="font-mono">password123</code>)</p>
+            <p className="mt-1">owner (1111) · manager (2222) · rph (3333) · tech (4444) · assistant (5555) · intern (6666)</p>
           </div>
         </div>
       </div>
     );
   }
 
-  // --- 12-HOUR PIN LOCK SCREEN ---
-  if (isPinLocked) {
+  if (pinLocked) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-900 px-4">
+      <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6">
         <div className="w-full max-w-sm rounded-2xl bg-white p-8 text-center shadow-2xl">
-          <p className="text-xs font-bold uppercase tracking-widest text-amber-600">12-Hour PIN Re-Authentication</p>
+          <p className="text-xs font-bold uppercase tracking-widest text-amber-600">12-Hour PIN Re-Auth</p>
           <h2 className="mt-1 text-lg font-bold text-slate-900">{currentUser.fullName}</h2>
           <p className="text-xs text-slate-500">{currentUser.role}</p>
           <form onSubmit={handlePinUnlock} className="mt-5 space-y-3">
@@ -363,19 +377,15 @@ export const App: React.FC = () => {
               maxLength={4}
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value)}
-              placeholder="Enter 4-digit PIN"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-center font-mono text-lg tracking-widest"
+              placeholder="4-digit PIN"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-center font-mono text-xl tracking-[0.4em]"
             />
-            {authError && <p className="text-xs font-medium text-rose-600">{authError}</p>}
+            {authError && <p className="text-xs font-semibold text-rose-600">{authError}</p>}
             <button type="submit" className="w-full rounded-lg bg-teal-700 py-2.5 text-sm font-semibold text-white hover:bg-teal-800">
-              Unlock Workstation
+              Unlock
             </button>
-            <button
-              type="button"
-              onClick={() => { setCurrentUser(null); setIsPinLocked(false); setAuthError(null); }}
-              className="w-full text-xs font-medium text-slate-500 hover:text-slate-800"
-            >
-              Switch User
+            <button type="button" onClick={() => { setCurrentUser(null); setPinLocked(false); }} className="w-full text-xs text-slate-500 hover:text-slate-800">
+              Switch Account
             </button>
           </form>
         </div>
@@ -383,30 +393,33 @@ export const App: React.FC = () => {
     );
   }
 
-  const highAlertCount = rxList.filter((r) => r.alerts.some((a) => a.severity === 'High')).length;
+  const pickupQueue = rxList.filter((r) => r.stage === 'Pickup');
 
   return (
-    <div className="flex min-h-screen bg-slate-100 text-slate-900">
-      {/* Left Sidebar with Signed-in User at Bottom Left */}
-      <aside className="hidden w-60 shrink-0 flex-col justify-between border-r border-slate-200 bg-slate-900 text-slate-100 md:flex">
+    <div className="flex min-h-screen w-full bg-slate-100 text-slate-900">
+      {/* Full-bleed Left Rail */}
+      <aside className="flex w-64 shrink-0 flex-col justify-between bg-slate-950 text-slate-100">
         <div>
           <div className="border-b border-slate-800 px-5 py-4">
-            <p className="text-[11px] font-bold uppercase tracking-widest text-teal-400">SmartRx</p>
-            <p className="text-sm font-bold">Pharmacy Console</p>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-teal-400">SmartRx v2</p>
+            <p className="text-sm font-bold">Enterprise Pharmacy OS</p>
           </div>
-          <nav className="space-y-1 p-3 text-sm">
-            {([
-              ['workflow', 'Workflow & Triage'],
-              ['kpi', 'KPI Dashboard'],
-              ['audit', `Audit Log (${auditLog.length})`],
-              ...(isAdmin ? [['users', 'User Management']] : []),
-            ] as [TabKey, string][]).map(([key, label]) => (
+          <nav className="space-y-1 p-3">
+            {(
+              [
+                ['workflow', 'Workflow & Triage'],
+                ['pickup', `Pickup Desk (${pickupQueue.length})`],
+                ['kpi', 'KPI Dashboard'],
+                ['audit', `Audit Log (${auditLog.length})`],
+                ...(isAdmin ? [['users', 'Admin & Passwords']] : []),
+              ] as [NavTab, string][]
+            ).map(([id, label]) => (
               <button
-                key={key}
+                key={id}
                 type="button"
-                onClick={() => setActiveTab(key)}
-                className={`w-full rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
-                  activeTab === key ? 'bg-teal-700 text-white' : 'text-slate-300 hover:bg-slate-800'
+                onClick={() => setActiveTab(id)}
+                className={`w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold transition ${
+                  activeTab === id ? 'bg-teal-600 text-white' : 'text-slate-300 hover:bg-slate-800'
                 }`}
               >
                 {label}
@@ -419,7 +432,7 @@ export const App: React.FC = () => {
         <div className="border-t border-slate-800 p-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-600 text-xs font-bold text-white">
-              {currentUser.fullName.split(' ').map((n) => n[0]).slice(0, 2).join('')}
+              {currentUser.fullName.split(' ').map((p) => p[0]).slice(0, 2).join('')}
             </div>
             <div className="min-w-0">
               <p className="truncate text-xs font-bold text-white">{currentUser.fullName}</p>
@@ -427,192 +440,224 @@ export const App: React.FC = () => {
             </div>
           </div>
           <div className="mt-3 flex gap-1.5">
-            <button
-              type="button"
-              onClick={() => { setIsPinLocked(true); setAuthError(null); }}
-              className="flex-1 rounded bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
-            >
-              Lock (PIN)
+            <button type="button" onClick={() => setPinLocked(true)} className="flex-1 rounded bg-slate-800 py-1 text-[11px] font-medium hover:bg-slate-700">
+              PIN Lock
             </button>
-            <button
-              type="button"
-              onClick={() => setCurrentUser(null)}
-              className="flex-1 rounded bg-slate-800 px-2 py-1 text-[11px] font-medium text-rose-300 hover:bg-slate-700"
-            >
+            <button type="button" onClick={() => setCurrentUser(null)} className="flex-1 rounded bg-slate-800 py-1 text-[11px] font-medium text-rose-300 hover:bg-slate-700">
               Sign Out
             </button>
           </div>
         </div>
       </aside>
 
-      {/* Main Content */}
-      <div className="flex flex-1 flex-col overflow-x-hidden">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-5 py-3">
+      {/* Main Fluid Workspace */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3.5">
           <div>
-            <h1 className="text-base font-bold text-slate-900">SmartRx Enterprise Workflow</h1>
-            <p className="text-xs text-slate-500">Auto Data Entry · Data &amp; Clinical Verification · Real-Time Audit Accountability</p>
+            <h1 className="text-base font-bold text-slate-900">SmartRx Clinical &amp; Dispensing Workstation</h1>
+            <p className="text-xs text-slate-500">
+              Role Scope: <strong>{currentUser.role}</strong> · Permitted Stages: {allowedStages.join(' · ')}
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <input ref={fileInputRef} type="file" accept="image/*" onChange={handleUploadRxImage} className="hidden" />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-            >
-              Upload / Scan Rx Image
+            <input ref={uploadRef} type="file" accept="image/*" onChange={(e) => handleFileIntake(e, 'Upload')} className="hidden" />
+            <input ref={scanRef} type="file" accept="image/*" capture="environment" onChange={(e) => handleFileIntake(e, 'Scan')} className="hidden" />
+            <button type="button" onClick={() => uploadRef.current?.click()} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50">
+              Upload Rx Image
             </button>
-            {toast && (
-              <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-medium text-teal-800 ring-1 ring-teal-200">
-                {toast}
-              </span>
-            )}
+            <button type="button" onClick={() => scanRef.current?.click()} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800">
+              Scan Rx
+            </button>
+            {toast && <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800 ring-1 ring-teal-200">{toast}</span>}
           </div>
         </header>
 
-        <main className="flex-1 space-y-5 p-5">
+        <main className="w-full max-w-none flex-1 space-y-5 px-6 py-5">
           {activeTab === 'workflow' && (
             <>
-              {/* Stage Pipeline Bar */}
-              <div className="flex gap-2 overflow-x-auto pb-1">
-                {STAGES.map((stage) => {
+              {/* 10-Stage Strip with RBAC lock badges */}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 xl:grid-cols-10">
+                {WORKFLOW_STAGES.map((stage) => {
+                  const permitted = allowedStages.includes(stage);
                   const count = rxList.filter((r) => r.stage === stage).length;
                   return (
-                    <div key={stage} className="flex shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
-                      <span className="font-semibold text-slate-700">{stage}</span>
-                      <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${count > 0 ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-400'}`}>
-                        {count}
-                      </span>
+                    <div
+                      key={stage}
+                      className={`rounded-xl border px-3 py-2 text-xs ${
+                        permitted ? 'border-slate-200 bg-white' : 'border-slate-200/60 bg-slate-100 opacity-55'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="truncate font-bold text-slate-800">{stage}</span>
+                        <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${count ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                          {count}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[10px] text-slate-500">{permitted ? 'Allowed' : 'Restricted'}</p>
                     </div>
                   );
                 })}
               </div>
 
               {/* Rx Queue Selector */}
-              <div className="flex gap-2 overflow-x-auto pb-1">
+              <div className="flex gap-2.5 overflow-x-auto pb-1">
                 {rxList.map((rx) => {
-                  const hasHigh = rx.alerts.some((a) => a.severity === 'High');
+                  const high = rx.alerts.some((a) => a.severity === 'High');
                   return (
                     <button
                       key={rx.id}
                       type="button"
-                      onClick={() => setSelectedRxId(rx.id)}
-                      className={`flex shrink-0 flex-col rounded-xl border px-3.5 py-2 text-left transition ${
-                        selectedRx?.id === rx.id ? 'border-teal-600 bg-teal-50/60 ring-1 ring-teal-600' : 'border-slate-200 bg-white hover:border-slate-300'
+                      onClick={() => setSelectedId(rx.id)}
+                      className={`shrink-0 rounded-xl border px-4 py-2.5 text-left transition ${
+                        selectedRx?.id === rx.id ? 'border-teal-600 bg-white ring-2 ring-teal-600/30' : 'border-slate-200 bg-white/80 hover:bg-white'
                       }`}
                     >
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-[11px] font-bold text-slate-700">{rx.rxNumber}</span>
-                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${hasHigh ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                        <span className="font-mono text-xs font-bold text-slate-800">{rx.fields.rxNumber || rx.groundTruth.rxNumber}</span>
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${high ? 'bg-rose-100 text-rose-800' : 'bg-teal-100 text-teal-800'}`}>
                           {rx.stage}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-xs font-semibold text-slate-900">{rx.drugName} {rx.strength}</p>
-                      <p className="text-[11px] text-slate-500">{rx.patientName}</p>
+                      <p className="mt-0.5 text-xs font-semibold text-slate-900">{rx.sourceLabel}</p>
+                      <p className="text-[11px] text-slate-500">{rx.isAutoEntered ? 'Auto-entered' : 'Blank — awaiting entry'}</p>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Split View: Prescription Image (left) + Auto Data Entry & Clinical Triage (right) */}
               {selectedRx && (
-                <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-                  <div className="xl:col-span-5">
-                    <RxDocumentPreview rx={selectedRx} />
+                <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+                  {/* Independent Rx Image Panel (never mutated by editing inputs) */}
+                  <div className="xl:col-span-5 space-y-2">
+                    <div className="flex items-center justify-between text-xs text-slate-600">
+                      <span className="font-bold">Source Prescription Image</span>
+                      <span>{selectedRx.sourceLabel}</span>
+                    </div>
+                    <div className="overflow-hidden rounded-2xl border border-slate-300 bg-white p-2 shadow-sm">
+                      <img
+                        src={selectedRx.sourceImageUrl || renderPrescriptionImageDataUrl(selectedRx.groundTruth)}
+                        alt={selectedRx.sourceLabel}
+                        className="max-h-[680px] w-full object-contain"
+                      />
+                    </div>
                   </div>
 
-                  <div className="space-y-4 xl:col-span-7">
-                    {/* Action Toolbar */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+                  {/* Entry, Validation, Clinical Triage & Stage Controls */}
+                  <div className="xl:col-span-7 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                       <div>
-                        <p className="text-xs font-bold text-slate-900">
-                          {selectedRx.rxNumber} — Current Stage: <span className="text-teal-700">{selectedRx.stage}</span>
+                        <p className="text-sm font-bold text-slate-900">
+                          Stage: <span className="text-teal-700">{selectedRx.stage}</span>
                         </p>
                         <p className="text-[11px] text-slate-500">
-                          Entered by: {selectedRx.dataEnteredBy ?? 'Pending'} · Data Verified: {selectedRx.dataVerifiedBy ?? 'Pending'} · Clinical: {selectedRx.clinicalVerifiedBy ?? 'Pending'}
+                          Data Verified: {selectedRx.dataVerifiedBy ?? '—'} · Clinical: {selectedRx.clinicalVerifiedBy ?? '—'} · Product Check: {selectedRx.productCheckedBy ?? '—'}
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
                           onClick={() => handleAutoDataEntry(selectedRx)}
-                          className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                          className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800"
                         >
                           Auto Data Entry
                         </button>
-                        {STAGES.indexOf(selectedRx.stage) < STAGES.length - 1 && (
+                        {WORKFLOW_STAGES.indexOf(selectedRx.stage) < WORKFLOW_STAGES.length - 1 && (
                           <button
                             type="button"
-                            onClick={() => handleAdvance(selectedRx, STAGES[STAGES.indexOf(selectedRx.stage) + 1])}
-                            className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                            onClick={() => handleMoveToStage(selectedRx, WORKFLOW_STAGES[WORKFLOW_STAGES.indexOf(selectedRx.stage) + 1])}
+                            className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700"
                           >
-                            Advance → {STAGES[STAGES.indexOf(selectedRx.stage) + 1]}
+                            Advance → {WORKFLOW_STAGES[WORKFLOW_STAGES.indexOf(selectedRx.stage) + 1]}
                           </button>
                         )}
                       </div>
                     </div>
 
-                    {/* Editable Fields */}
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                      <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-600">Auto-Entered Prescription Fields</h3>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <label className="text-[11px] font-medium text-slate-600">
-                          Patient Name
-                          <input value={selectedRx.patientName} onChange={(e) => setRxList((p) => p.map((r) => (r.id === selectedRx.id ? { ...r, patientName: e.target.value } : r)))} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-xs text-slate-900" />
-                        </label>
-                        <label className="text-[11px] font-medium text-slate-600">
-                          Drug Name
-                          <input value={selectedRx.drugName} onChange={(e) => setRxList((p) => p.map((r) => (r.id === selectedRx.id ? { ...r, drugName: e.target.value } : r)))} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-xs text-slate-900" />
-                        </label>
-                        <label className="text-[11px] font-medium text-slate-600">
-                          Strength / Form
-                          <input value={`${selectedRx.strength} ${selectedRx.dosageForm}`} readOnly className="mt-1 w-full rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700" />
-                        </label>
-                        <label className="text-[11px] font-medium text-slate-600 sm:col-span-2">
-                          Translated SIG (Label Directions)
-                          <input value={selectedRx.sigTranslated} onChange={(e) => setRxList((p) => p.map((r) => (r.id === selectedRx.id ? { ...r, sigTranslated: e.target.value } : r)))} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-xs text-slate-900" />
-                        </label>
-                        <label className="text-[11px] font-medium text-slate-600">
-                          Tx Qty / Days Supply
-                          <input value={`${selectedRx.txQty} / ${selectedRx.daysSupply}d`} readOnly className="mt-1 w-full rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700" />
-                        </label>
-                      </div>
-                    </div>
-
-                    {/* Clinical Triage & Database Cross-Check */}
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                      <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">
-                        Clinical Verification &amp; Triage Insights (vs. Patient DB Profile)
-                      </h3>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Allergies: <strong>{selectedRx.allergies.join(', ')}</strong> &nbsp;|&nbsp; Active Meds: <strong>{selectedRx.existingMeds.join('; ') || 'None'}</strong>
-                      </p>
-                      <div className="mt-3 space-y-2">
-                        {selectedRx.alerts.map((alert, i) => (
-                          <div
-                            key={`${alert.title}-${i}`}
-                            className={`rounded-lg border p-3 text-xs ${
-                              alert.severity === 'High'
-                                ? 'border-rose-200 bg-rose-50 text-rose-900'
-                                : alert.severity === 'Moderate'
-                                ? 'border-amber-200 bg-amber-50 text-amber-900'
-                                : 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                            }`}
-                          >
-                            <p className="font-bold">[{alert.severity} · {alert.category}] {alert.title}</p>
-                            <p className="mt-0.5">{alert.detail}</p>
-                          </div>
+                    {/* Validated Prescription Fields (Blank until Auto Data Entry or manual entry) */}
+                    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                        Prescription Data Entry &amp; Validation
+                      </h2>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {(
+                          [
+                            ['rxNumber', 'Rx Number', 'text'],
+                            ['cpsoLicense', 'CPSO License #', 'text'],
+                            ['phone', 'Phone (416-555-0148)', 'text'],
+                            ['patientName', 'Patient Name', 'text'],
+                            ['dob', 'Patient DOB', 'date'],
+                            ['patientAddress', 'Patient Address (Postal)', 'text'],
+                            ['drugName', 'Drug Name', 'text'],
+                            ['din', 'DIN (8 digits)', 'text'],
+                            ['strength', 'Strength', 'text'],
+                            ['sigShorthand', 'SIG Shorthand', 'text'],
+                            ['sigTranslated', 'Translated Label Instruction', 'text'],
+                            ['txQty', 'Tx Qty', 'number'],
+                            ['daysSupply', 'Days Supply', 'number'],
+                            ['writtenDate', 'Written Date', 'date'],
+                            ['serviceDate', 'Service Date', 'date'],
+                            ['expiryDate', 'Expiry Date (+2 yrs)', 'date'],
+                          ] as [keyof RxFields, string, string][]
+                        ).map(([key, label, type]) => (
+                          <label key={key} className="text-[11px] font-semibold text-slate-700">
+                            {label}
+                            <input
+                              type={type}
+                              value={selectedRx.fields[key]}
+                              onChange={(e) => updateField(selectedRx.id, key, e.target.value)}
+                              className={`mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs ${
+                                fieldErrors[key] ? 'border-rose-500 bg-rose-50/50' : 'border-slate-300'
+                              }`}
+                            />
+                            {fieldErrors[key] && <span className="mt-0.5 block text-[10px] text-rose-600">{fieldErrors[key]}</span>}
+                          </label>
                         ))}
                       </div>
                     </div>
 
-                    {/* Per-Rx Accountability History */}
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                      <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Rx Action History</h3>
+                    {/* Clinical Verification against Patient Profile DB */}
+                    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                          Clinical Verification (Patient DB Cross-Check)
+                        </h2>
+                        <span className="text-[11px] text-slate-500">
+                          Allergies: <strong>{selectedRx.patientProfile.allergies.join(', ')}</strong> · Meds: <strong>{selectedRx.patientProfile.activeMeds.join(', ')}</strong> · {selectedRx.patientProfile.renalNote}
+                        </span>
+                      </div>
+                      {selectedRx.alerts.length === 0 ? (
+                        <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
+                          Run Auto Data Entry or enter drug details to execute DDI, allergy, duplicate therapy, and dosing checks.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {selectedRx.alerts.map((a, i) => (
+                            <div
+                              key={`${a.title}-${i}`}
+                              className={`rounded-xl border p-3 text-xs ${
+                                a.severity === 'High'
+                                  ? 'border-rose-200 bg-rose-50 text-rose-900'
+                                  : a.severity === 'Moderate'
+                                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                              }`}
+                            >
+                              <p className="font-bold">[{a.severity} · {a.category}] {a.title}</p>
+                              <p className="mt-0.5">{a.detail}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Accountability History */}
+                    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                      <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-600">Action Accountability Trail</h2>
                       <ul className="space-y-1.5 text-xs">
-                        {selectedRx.history.map((h, i) => (
-                          <li key={`${h.at}-${i}`} className="flex flex-wrap justify-between gap-2 rounded bg-slate-50 px-2.5 py-1.5">
+                        {selectedRx.history.map((h) => (
+                          <li key={h.id} className="flex flex-wrap justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
                             <span><strong>{h.stage}:</strong> {h.note}</span>
-                            <span className="text-slate-500">{h.actor} ({h.role}) · {h.at}</span>
+                            <span className="font-medium text-teal-800">{h.actor} ({h.role}) · {h.at}</span>
                           </li>
                         ))}
                       </ul>
@@ -623,34 +668,75 @@ export const App: React.FC = () => {
             </>
           )}
 
+          {activeTab === 'pickup' && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">Pickup Desk</h2>
+                  <p className="text-xs text-slate-500">Verify recipient identity and release completed prescriptions.</p>
+                </div>
+                <select value={pickupRecipient} onChange={(e) => setPickupRecipient(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs">
+                  <option>Patient (In-Person)</option>
+                  <option>Authorized Caregiver / Family</option>
+                  <option>Courier / Delivery</option>
+                </select>
+              </div>
+              {pickupQueue.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
+                  No prescriptions are in Pickup yet. Advance a prescription through Filling → Product Check → Packaging → Counseling → Pickup.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {pickupQueue.map((rx) => (
+                    <div key={rx.id} className="rounded-xl border border-slate-200 p-4 space-y-2">
+                      <p className="font-mono text-xs font-bold text-teal-700">{rx.fields.rxNumber || rx.groundTruth.rxNumber}</p>
+                      <p className="text-sm font-bold">{rx.fields.patientName || rx.groundTruth.patientName}</p>
+                      <p className="text-xs text-slate-600">{rx.fields.drugName || rx.groundTruth.drugName} {rx.fields.strength || rx.groundTruth.strength}</p>
+                      {rx.pickedUpBy ? (
+                        <p className="rounded bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800">
+                          Released to {rx.pickupRecipient} by {rx.pickedUpBy}
+                        </p>
+                      ) : (
+                        <button type="button" onClick={() => handleCompletePickup(rx)} className="w-full rounded-lg bg-teal-700 py-2 text-xs font-bold text-white hover:bg-teal-800">
+                          Complete Pickup
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {activeTab === 'kpi' && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <p className="text-xs font-semibold uppercase text-slate-500">Total Prescriptions</p>
-                <p className="mt-2 text-3xl font-bold text-slate-900">{rxList.length}</p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <p className="text-xs font-bold uppercase text-slate-500">Total Rx Queue</p>
+                <p className="mt-2 text-3xl font-bold">{rxList.length}</p>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <p className="text-xs font-semibold uppercase text-slate-500">High-Risk Clinical Flags</p>
-                <p className="mt-2 text-3xl font-bold text-rose-600">{highAlertCount}</p>
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <p className="text-xs font-bold uppercase text-slate-500">High Clinical Flags</p>
+                <p className="mt-2 text-3xl font-bold text-rose-600">{rxList.filter((r) => r.alerts.some((a) => a.severity === 'High')).length}</p>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <p className="text-xs font-semibold uppercase text-slate-500">Audit Events Logged</p>
-                <p className="mt-2 text-3xl font-bold text-teal-700">{auditLog.length}</p>
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <p className="text-xs font-bold uppercase text-slate-500">Ready at Pickup</p>
+                <p className="mt-2 text-3xl font-bold text-teal-700">{pickupQueue.length}</p>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <p className="text-xs font-semibold uppercase text-slate-500">Active Staff Accounts</p>
-                <p className="mt-2 text-3xl font-bold text-slate-900">{users.filter((u) => u.active).length}</p>
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <p className="text-xs font-bold uppercase text-slate-500">Audit Events</p>
+                <p className="mt-2 text-3xl font-bold">{auditLog.length}</p>
               </div>
             </div>
           )}
 
           {activeTab === 'audit' && (
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                <thead className="bg-slate-50 font-semibold uppercase text-slate-500">
+                <thead className="bg-slate-50 font-bold uppercase text-slate-500">
                   <tr>
-                    <th className="px-4 py-3">Timestamp</th>
+                    <th className="px-4 py-3">Time</th>
                     <th className="px-4 py-3">Rx #</th>
+                    <th className="px-4 py-3">Stage</th>
                     <th className="px-4 py-3">Action</th>
                     <th className="px-4 py-3">Performed By</th>
                     <th className="px-4 py-3">Role</th>
@@ -658,15 +744,16 @@ export const App: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {auditLog.length === 0 ? (
-                    <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">No actions recorded yet. Perform Auto Data Entry or advance an Rx.</td></tr>
+                    <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">No actions logged yet.</td></tr>
                   ) : (
                     auditLog.map((e) => (
-                      <tr key={e.id} className="hover:bg-slate-50">
+                      <tr key={e.id}>
                         <td className="px-4 py-2.5 text-slate-500">{e.timestamp}</td>
-                        <td className="px-4 py-2.5 font-mono font-semibold">{e.rxNumber}</td>
-                        <td className="px-4 py-2.5 font-medium">{e.action} — <span className="text-slate-500">{e.details}</span></td>
-                        <td className="px-4 py-2.5 font-semibold text-teal-800">{e.performedBy}</td>
-                        <td className="px-4 py-2.5 text-slate-600">{e.role}</td>
+                        <td className="px-4 py-2.5 font-mono font-bold">{e.rxNumber}</td>
+                        <td className="px-4 py-2.5">{e.stage}</td>
+                        <td className="px-4 py-2.5">{e.action} — {e.details}</td>
+                        <td className="px-4 py-2.5 font-bold text-teal-800">{e.performedBy}</td>
+                        <td className="px-4 py-2.5">{e.role}</td>
                       </tr>
                     ))
                   )}
@@ -676,39 +763,53 @@ export const App: React.FC = () => {
           )}
 
           {activeTab === 'users' && isAdmin && (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-              <form onSubmit={handleCreateUser} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
-                <h3 className="text-sm font-bold text-slate-900">Create Staff Account</h3>
-                <input required placeholder="Full Real Name" value={newUser.fullName} onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })} className="w-full rounded border border-slate-300 px-3 py-2 text-xs" />
-                <input required placeholder="Username" value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} className="w-full rounded border border-slate-300 px-3 py-2 text-xs" />
-                <div className="grid grid-cols-2 gap-2">
-                  <input placeholder="Password" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="rounded border border-slate-300 px-3 py-2 text-xs" />
-                  <input placeholder="4-digit PIN" maxLength={4} value={newUser.pin} onChange={(e) => setNewUser({ ...newUser, pin: e.target.value })} className="rounded border border-slate-300 px-3 py-2 text-xs font-mono" />
-                </div>
-                <select value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value as UserRole })} className="w-full rounded border border-slate-300 px-3 py-2 text-xs">
-                  {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-                </select>
-                <input placeholder="License # (optional, e.g. OCP-12345)" value={newUser.licenseNumber} onChange={(e) => setNewUser({ ...newUser, licenseNumber: e.target.value })} className="w-full rounded border border-slate-300 px-3 py-2 text-xs" />
-                <button type="submit" className="w-full rounded-lg bg-teal-700 py-2 text-xs font-semibold text-white hover:bg-teal-800">Add Staff User</button>
-              </form>
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+              <div className="space-y-4">
+                <form onSubmit={handleCreateUser} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+                  <h2 className="text-sm font-bold">Create Pharmacy Staff Account</h2>
+                  <input required placeholder="Full Real Name" value={userForm.fullName} onChange={(e) => setUserForm({ ...userForm, fullName: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  <input required placeholder="Username" value={userForm.username} onChange={(e) => setUserForm({ ...userForm, username: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input placeholder="Password" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                    <input placeholder="4-digit PIN" maxLength={4} value={userForm.pin} onChange={(e) => setUserForm({ ...userForm, pin: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+                  </div>
+                  <select value={userForm.role} onChange={(e) => setUserForm({ ...userForm, role: e.target.value as UserRole })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs">
+                    {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                  <input placeholder="License # (e.g. OCP-12345)" value={userForm.licenseNumber} onChange={(e) => setUserForm({ ...userForm, licenseNumber: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  <button type="submit" className="w-full rounded-lg bg-teal-700 py-2 text-xs font-bold text-white hover:bg-teal-800">Create User</button>
+                </form>
 
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-2">
+                <form onSubmit={handleResetPassword} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+                  <h2 className="text-sm font-bold">Reset User Password (Owner / Manager Only)</h2>
+                  <select value={resetTargetId} onChange={(e) => setResetTargetId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs">
+                    <option value="">Select staff member...</option>
+                    {users.map((u) => <option key={u.id} value={u.id}>{u.fullName} ({u.role})</option>)}
+                  </select>
+                  <input value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} placeholder="New password" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 text-xs font-bold text-white hover:bg-slate-800">Update Password</button>
+                </form>
+              </div>
+
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:col-span-2">
                 <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                  <thead className="bg-slate-50 font-semibold uppercase text-slate-500">
+                  <thead className="bg-slate-50 font-bold uppercase text-slate-500">
                     <tr>
                       <th className="px-4 py-3">Real Name</th>
                       <th className="px-4 py-3">Username</th>
                       <th className="px-4 py-3">Role</th>
                       <th className="px-4 py-3">License</th>
+                      <th className="px-4 py-3">PIN</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {users.map((u) => (
                       <tr key={u.id}>
-                        <td className="px-4 py-2.5 font-semibold text-slate-900">{u.fullName}</td>
-                        <td className="px-4 py-2.5 font-mono text-slate-600">{u.username}</td>
-                        <td className="px-4 py-2.5 text-teal-800 font-medium">{u.role}</td>
-                        <td className="px-4 py-2.5 text-slate-500">{u.licenseNumber ?? '—'}</td>
+                        <td className="px-4 py-3 font-bold text-slate-900">{u.fullName}</td>
+                        <td className="px-4 py-3 font-mono">{u.username}</td>
+                        <td className="px-4 py-3 font-semibold text-teal-800">{u.role}</td>
+                        <td className="px-4 py-3 text-slate-500">{u.licenseNumber ?? '—'}</td>
+                        <td className="px-4 py-3 font-mono">{u.pin}</td>
                       </tr>
                     ))}
                   </tbody>
