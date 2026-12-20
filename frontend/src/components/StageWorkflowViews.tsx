@@ -84,6 +84,7 @@ export const MedicationPhotoCard: React.FC<{ drugName: string; din: string }> = 
   const [sourceTag, setSourceTag] = useState<string>(curated ? 'Local /meds/ Photo' : 'Dosage Ref');
 
   useEffect(() => {
+    let active = true;
     if (customUrl) {
       setImgUrl(customUrl);
       setSourceTag('Uploaded Ref');
@@ -92,11 +93,38 @@ export const MedicationPhotoCard: React.FC<{ drugName: string; din: string }> = 
     if (curated) {
       setImgUrl(curated);
       setSourceTag('Local /meds/ Photo');
-    } else {
-      setImgUrl(fallback);
-      setSourceTag('Dosage Ref');
+      return;
     }
-  }, [curated, customUrl, fallback]);
+    setImgUrl(fallback);
+    setSourceTag('Dosage Ref');
+
+    const query = (drugName || '').split(/\s+/)[0]?.trim();
+    if (!query) return;
+
+    const commonsUrl =
+      'https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=1&prop=imageinfo&iiprop=url&format=json&origin=*&gsrsearch=' +
+      encodeURIComponent(query + ' tablet OR capsule OR pill');
+
+    fetch(commonsUrl)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active) return;
+        const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
+        const first = pages[0] as { imageinfo?: { url?: string }[] } | undefined;
+        const url = first?.imageinfo?.[0]?.url;
+        if (typeof url === 'string' && /^https?:\/\//i.test(url) && !/\.svg$/i.test(url)) {
+          setImgUrl(url);
+          setSourceTag('Wikimedia Commons');
+        }
+      })
+      .catch(() => {
+        // keep dosage-form fallback
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [curated, customUrl, fallback, drugName]);
 
   const onPickPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
