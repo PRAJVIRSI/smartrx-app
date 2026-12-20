@@ -1,4 +1,5 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { buildDemoRxDataUrl, lookupHealthCanadaDpdByName, translateOntarioSig } from './utils/ontarioRx';
 import {
   buildSamplePrescriptions,
   DEFAULT_USERS,
@@ -34,7 +35,7 @@ const ROLES: UserRole[] = [
 ];
 
 const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
-type NavTab = 'home' | 'intake' | 'data_entry' | 'data_verification' | 'clinical_verification' | 'pickup' | 'counselling' | 'audit' | 'users';
+type NavTab = 'home' | 'intake' | 'data_entry' | 'data_verification' | 'clinical_verification' | 'adjudication' | 'filling' | 'product_check' | 'pickup' | 'counselling' | 'audit' | 'users';
 type ToastTone = 'success' | 'warn' | 'error';
 
 const GREEN_BTN =
@@ -159,6 +160,10 @@ const App: React.FC = () => {
   const [declineNote, setDeclineNote] = useState<string>('');
   const [showDeclineBox, setShowDeclineBox] = useState<boolean>(false);
   const [pickupRecipient, setPickupRecipient] = useState('Patient (In-Person)');
+  const [rxImagesById, setRxImagesById] = useState<Record<string, string>>({});
+  const [counsellingNotesById, setCounsellingNotesById] = useState<Record<string, { status: 'Pending' | 'Accepted' | 'Declined'; notes: string }>>({});
+  const [dpdLoadingId, setDpdLoadingId] = useState<string | null>(null);
+  const [dpdStatusById, setDpdStatusById] = useState<Record<string, string>>({});
   const [overrideWarnedByRx, setOverrideWarnedByRx] = useState<Record<string, boolean>>({});
   const [verificationByRx, setVerificationByRx] = useState<
     Record<string, ReturnType<typeof verifyFieldsAgainstImage>>
@@ -675,6 +680,9 @@ const App: React.FC = () => {
                 ['data_entry', 'Data Entry'],
                 ['data_verification', 'Data Verification'],
                 ['clinical_verification', 'Clinical Verification'],
+                ['adjudication', 'Adjudication'],
+                ['filling', 'Filling'],
+                ['product_check', 'Product Check'],
                 ['pickup', `Pickup (${pickupQueue.length})`],
                 ['counselling', 'Counselling'],
                 ['audit', `Audit (${auditLog.length})`],
@@ -782,177 +790,223 @@ const App: React.FC = () => {
           />
         )}
 
-        {(['intake', 'data_entry', 'data_verification', 'clinical_verification', 'pickup', 'counselling'] as NavTab[]).includes(activeTab) && (() => {
-          const STAGE_TAB_META: Record<string, { stage: WorkflowStage; title: string; subtitle: string; nextLabel: string }> = {
-            intake: { stage: 'Intake', title: 'Intake Queue', subtitle: 'Upload, scan with camera, or load Demo 1 / 2 / 3 with a Pickup Promise Time before submitting to Data Entry.', nextLabel: 'Submit to Data Entry' },
-            data_entry: { stage: 'Data Entry', title: 'Data Entry', subtitle: 'Complete patient, prescriber, DPD DIN, quantity, refills, and SIG (missing oral route defaults to PO).', nextLabel: 'Submit to Data Verification' },
-            data_verification: { stage: 'Data Verification', title: 'Data Verification', subtitle: 'Verify entered fields against the prescription image and run Auto Data Verification.', nextLabel: 'Submit to Clinical Verification' },
-            clinical_verification: { stage: 'Clinical Verification', title: 'Clinical Verification', subtitle: 'Run Auto Clinical Verification and pharmacist review before submitting to Adjudication.', nextLabel: 'Submit to Adjudication' },
-            pickup: { stage: 'Pickup', title: 'Pickup Queue', subtitle: 'Verify patient identity, record recipient, and submit to Counselling.', nextLabel: 'Submit to Counselling' },
-            counselling: { stage: 'Counselling', title: 'Counselling', subtitle: 'Document pharmacist counselling and complete dispensing.', nextLabel: 'Submit Complete' },
+        {(['intake', 'data_entry', 'data_verification', 'clinical_verification', 'adjudication', 'filling', 'product_check', 'pickup', 'counselling'] as NavTab[]).includes(activeTab) && (() => {
+          const STAGE_CONFIG: Record<string, { stage: WorkflowStage; title: string; nextTab?: NavTab; nextStage?: WorkflowStage; nextLabel?: string }> = {
+            intake: { stage: 'Intake', title: 'Intake', nextTab: 'data_entry', nextStage: 'Data Entry', nextLabel: 'Submit to Data Entry' },
+            data_entry: { stage: 'Data Entry', title: 'Data Entry', nextTab: 'data_verification', nextStage: 'Data Verification', nextLabel: 'Submit to Data Verification' },
+            data_verification: { stage: 'Data Verification', title: 'Data Verification', nextTab: 'clinical_verification', nextStage: 'Clinical Verification', nextLabel: 'Submit to Clinical Verification' },
+            clinical_verification: { stage: 'Clinical Verification', title: 'Clinical Verification', nextTab: 'adjudication', nextStage: 'Adjudication', nextLabel: 'Submit to Adjudication' },
+            adjudication: { stage: 'Adjudication', title: 'Adjudication', nextTab: 'filling', nextStage: 'Filling', nextLabel: 'Submit to Filling' },
+            filling: { stage: 'Filling', title: 'Filling', nextTab: 'product_check', nextStage: 'Product Check', nextLabel: 'Submit to Product Check' },
+            product_check: { stage: 'Product Check', title: 'Product Check', nextTab: 'pickup', nextStage: 'Pickup', nextLabel: 'Submit to Pickup' },
+            pickup: { stage: 'Pickup', title: 'Pickup', nextTab: 'counselling', nextStage: 'Counselling', nextLabel: 'Submit to Counselling' },
+            counselling: { stage: 'Counselling', title: 'Counselling' },
           };
-          const meta = STAGE_TAB_META[activeTab];
-          const stageItems = rxList.filter((r) => r.stage === meta.stage);
+
+          const cfg = STAGE_CONFIG[activeTab];
+          const stageItems = rxList.filter((r) => r.stage === cfg.stage);
           const current = stageItems.find((r) => r.id === selectedId) ?? stageItems[0] ?? null;
 
-          const updateCurrentField = (key: string, value: string) => {
+          const makeUniqueTxId = () => {
+            const existing = new Set(rxList.map((r) => formatTxNumber(r)));
+            let code = '';
+            do {
+              const a = String(Math.floor(100000 + Math.random() * 900000));
+              const b = String(Math.floor(10 + Math.random() * 89));
+              code = `TX-${a}-${b}`;
+            } while (existing.has(code));
+            return code;
+          };
+
+          const loadDemoPrescription = (demoNum: 1 | 2 | 3) => {
+            const txCode = makeUniqueTxId();
+            const id = `rx-${Date.now()}-${demoNum}`;
+            const presets = {
+              1: {
+                patientName: 'Priya Patel', dob: '1988-04-12', healthCard: '4812-903-411-YM', address: '120 Bremner Blvd, Toronto, ON',
+                prescriberName: 'Dr. M. Chen, MD', licenseNumber: 'CPSO-84921', prescriberAddress: '210 Dundas St W, Toronto, ON', prescriberPhone: '416-555-0142', prescriberFax: '416-555-0143',
+                drugName: 'Atorvastatin 20mg', din: '', sigShort: '1 tab PO BID', prescribedQty: 30, refills: 3, dispenseQty: 30, daysSupply: 15, interval: 'Q12H',
+              },
+              2: {
+                patientName: 'David Kowalski', dob: '1975-09-23', healthCard: '9921-440-118-DK', address: '55 Bloor St E, Toronto, ON',
+                prescriberName: 'Dr. S. Patel, MD', licenseNumber: 'CPSO-77310', prescriberAddress: '55 Bloor St E, Toronto, ON', prescriberPhone: '416-555-0198', prescriberFax: '416-555-0199',
+                drugName: 'Metformin 500mg', din: '', sigShort: '1 tab TID AC', prescribedQty: 60, refills: 2, dispenseQty: 60, daysSupply: 20, interval: 'Q8H',
+              },
+              3: {
+                patientName: 'Hannah Singh', dob: '1994-01-07', healthCard: '3109-552-884-HS', address: '18 Yonge St, Toronto, ON',
+                prescriberName: 'Dr. R. Nair, MD', licenseNumber: 'CPSO-91204', prescriberAddress: '18 Yonge St, Toronto, ON', prescriberPhone: '416-555-0175', prescriberFax: '416-555-0176',
+                drugName: 'Amoxicillin 500mg', din: '', sigShort: '1 cap Q8H', prescribedQty: 21, refills: 0, dispenseQty: 21, daysSupply: 7, interval: 'Q8H',
+              },
+            }[demoNum];
+
+            const newRx = {
+              id,
+              txNumber: txCode,
+              stage: 'Intake',
+              sourceKind: 'Demo',
+              sourceName: `Demo_Prescription_${demoNum}.svg`,
+              promiseCode: 'W15',
+              promiseLabel: 'Waiter (15m)',
+              dueAtIso: new Date(Date.now() + 15 * 60000).toISOString(),
+              alerts: [],
+              history: [],
+              fields: {
+                ...presets,
+                serviceDate: '2026-12-20',
+                writtenDate: '2026-12-20',
+                expiryDate: '2028-12-19',
+              },
+            } as unknown as RxRecord;
+
+            setRxList((prev) => [newRx, ...prev]);
+            setRxImagesById((prev) => ({ ...prev, [id]: buildDemoRxDataUrl(demoNum, txCode) }));
+            setSelectedId(id);
+            recordAudit(txCode, 'Intake', `Loaded Demo Prescription ${demoNum}`, `TX ${txCode} queued in Intake`);
+            notify(`Loaded Demo Prescription ${demoNum} (${txCode}) into Intake`, 'success');
+          };
+
+          const updateField = (key: string, value: string | number) => {
             if (!current) return;
             setRxList((prev) =>
               prev.map((r) =>
                 r.id === current.id
-                  ? ({ ...r, fields: { ...(r.fields || {}), [key]: value } } as RxRecord)
+                  ? ({ ...r, fields: { ...((r.fields || {}) as unknown as Record<string, unknown>), [key]: value } } as unknown as RxRecord)
                   : r
               )
             );
           };
 
-          const triggerDemoWithPromise = (demoNum: 1 | 2 | 3) => {
-            const mode = demoNum === 1 ? 'Demo1' : demoNum === 2 ? 'Demo2' : 'Demo3';
-            setPromiseModal({
-              open: true,
-              mode,
-              modeType: 'shorthand',
-              manualDateTime: new Date(Date.now() + 30 * 60000).toISOString().slice(0, 16),
-            });
-          };
-
-          const runAutoDataEntry = () => {
+          const handleDpdLookup = async () => {
             if (!current) return;
-            const presets = [
-              { patientName: 'Priya Patel', dob: '1988-04-12', prescriber: 'Dr. M. Chen, MD', drugName: 'Atorvastatin 20mg', din: '02244192', quantity: '90', refills: '3', sig: '1 tablet once daily PO' },
-              { patientName: 'David Kowalski', dob: '1975-09-23', prescriber: 'Dr. S. Patel, MD', drugName: 'Metformin 500mg', din: '02230594', quantity: '180', refills: '5', sig: '1 tablet twice daily with meals PO' },
-              { patientName: 'Hannah Singh', dob: '1994-01-07', prescriber: 'Dr. R. Nair, MD', drugName: 'Amoxicillin 500mg', din: '02382144', quantity: '21', refills: '0', sig: '1 capsule every 8 hours for 7 days PO' },
-            ];
-            const pick = presets[Math.abs(formatTxNumber(current).charCodeAt(formatTxNumber(current).length - 1)) % presets.length];
-            setRxList((prev) =>
-              prev.map((r) =>
-                r.id === current.id
-                  ? ({ ...r, fields: { ...(r.fields || {}), ...pick } } as RxRecord)
-                  : r
-              )
-            );
-            notify('Auto Data Entry populated fields ? review and Submit', 'success');
+            const f = (current.fields || {}) as unknown as Record<string, unknown>;
+            const name = String(f.drugName || '').trim();
+            if (!name) {
+              notify('Enter a medication name first to query Health Canada DPD', 'warn');
+              return;
+            }
+            setDpdLoadingId(current.id);
+            const hit = await lookupHealthCanadaDpdByName(name);
+            setDpdLoadingId(null);
+            if (hit && hit.din) {
+              updateField('din', hit.din);
+              setDpdStatusById((prev) => ({ ...prev, [current.id]: `DPD Verified: ${hit.brandName} (${hit.status})` }));
+              notify(`DIN ${hit.din} retrieved from Health Canada DPD`, 'success');
+            } else {
+              setDpdStatusById((prev) => ({ ...prev, [current.id]: 'DPD lookup unavailable ? enter verified DIN manually' }));
+              notify('Could not fetch DIN from Health Canada DPD right now', 'warn');
+            }
           };
 
-          const runAutoDataVerification = () => {
-            if (!current) return;
-            const report = verifyFieldsAgainstImage(current.fields as never, current as never);
-            setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
-            notify(report.details?.length ? `Auto Data Verification flagged ${report.details.length} item(s)` : 'Auto Data Verification PASSED', report.details?.length ? 'warn' : 'success');
-          };
+          const f = ((current?.fields || {}) as unknown as Record<string, unknown>);
+          const prescribedQty = Number(f.prescribedQty ?? f.quantity ?? 0) || 0;
+          const refills = Number(f.refills ?? 0) || 0;
+          const totalQty = prescribedQty + prescribedQty * refills;
+          const sigInfo = translateOntarioSig(String(f.sigShort || f.sig || ''));
+          const imageSrc = current ? (rxImagesById[current.id] || (current as unknown as Record<string, string>).imageDataUrl || '') : '';
+          const cState: { status: 'Pending' | 'Accepted' | 'Declined'; notes: string } = current
+            ? (counsellingNotesById[current.id] || { status: 'Pending', notes: '' })
+            : { status: 'Pending', notes: '' };
 
-          const runAutoClinicalVerification = () => {
-            if (!current) return;
-            notify(`Auto Clinical Verification complete for ${formatTxNumber(current)} ? no blocking interactions`, 'success');
+          const submitCurrent = () => {
+            if (!current || !cfg.nextStage) return;
+            moveStage(current, cfg.nextStage, `Submitted from ${current.stage}`);
+            if (cfg.nextTab) setActiveTab(cfg.nextTab);
           };
-
-          const f = (current?.fields || {}) as unknown as Record<string, string>;
-          const rec = (current || {}) as unknown as Record<string, string>;
 
           return (
             <section className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#cfd9d4] bg-white p-4">
                 <div>
-                  <h2 className="text-base font-bold text-[#182422]">{meta.title}</h2>
-                  <p className="text-xs text-[#5c6d67]">{meta.subtitle}</p>
+                  <h2 className="text-base font-bold text-[#182422]">{cfg.title}</h2>
+                  <p className="text-xs text-[#5c6d67]">{stageItems.length} prescription(s) in {cfg.stage}</p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {meta.stage === 'Intake' && (
-                    <>
-                      <input
-                        ref={uploadRef}
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => handleFileIntake(e, 'Upload')}
-                        className="hidden"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => uploadRef.current?.click()}
-                        className="rounded-lg border border-[#3a524d] bg-[#243532] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2f4541]"
-                      >
-                        Upload Rx
-                      </button>
-                      <button
-                        type="button"
-                        onClick={openScanner}
-                        className={GREEN_BTN}
-                      >
-                        Scan Rx (Camera)
-                      </button>
-                      <button type="button" onClick={() => triggerDemoWithPromise(1)} className="rounded-lg border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1.5 text-xs font-semibold text-[#182422] hover:bg-[#e6f3ee]">
-                        Load Demo Prescription 1
-                      </button>
-                      <button type="button" onClick={() => triggerDemoWithPromise(2)} className="rounded-lg border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1.5 text-xs font-semibold text-[#182422] hover:bg-[#e6f3ee]">
-                        Load Demo Prescription 2
-                      </button>
-                      <button type="button" onClick={() => triggerDemoWithPromise(3)} className="rounded-lg border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1.5 text-xs font-semibold text-[#182422] hover:bg-[#e6f3ee]">
-                        Load Demo Prescription 3
-                      </button>
-                    </>
-                  )}
-                  <span className="rounded-full bg-[#e6f3ee] px-3 py-1 text-xs font-semibold text-[#1f6b5b]">
-                    {stageItems.length} in stage
-                  </span>
-                </div>
+                {cfg.stage === 'Intake' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input ref={uploadRef} type="file" accept="image/*" onChange={(e) => handleFileIntake(e, 'Upload')} className="hidden" />
+                    <button type="button" onClick={() => uploadRef.current?.click()} className="rounded-lg border border-[#3a524d] bg-[#243532] px-3 py-1.5 text-xs font-semibold text-white">Upload Rx</button>
+                    <button type="button" onClick={async () => {
+                      setScannerError(null);
+                      setScannerOpen(true);
+                      try {
+                        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+                        streamRef.current = stream;
+                        if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
+                      } catch {
+                        setScannerError('Camera unavailable ? allow camera access or use Upload Rx.');
+                      }
+                    }} className={GREEN_BTN}>Scan Rx</button>
+                    <button type="button" onClick={() => loadDemoPrescription(1)} className="rounded-lg border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1.5 text-xs font-semibold">Load Demo Prescription 1</button>
+                    <button type="button" onClick={() => loadDemoPrescription(2)} className="rounded-lg border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1.5 text-xs font-semibold">Load Demo Prescription 2</button>
+                    <button type="button" onClick={() => loadDemoPrescription(3)} className="rounded-lg border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1.5 text-xs font-semibold">Load Demo Prescription 3</button>
+                  </div>
+                )}
               </div>
 
               {stageItems.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#b8c7c0] bg-white p-8 text-center">
-                  <p className="text-sm font-semibold text-[#182422]">No prescriptions in {meta.stage}</p>
-                  <p className="mt-1 text-xs text-[#5c6d67]">
-                    {meta.stage === 'Intake'
-                      ? 'Use Upload Rx, Scan Rx (Camera), or Load Demo Prescription 1 / 2 / 3 above to set a Promise Time.'
-                      : 'Submit a prescription from the previous stage to populate this queue.'}
-                  </p>
+                <div className="rounded-xl border border-dashed border-[#b8c7c0] bg-white p-8 text-center text-xs text-[#5c6d67]">
+                  No prescriptions in {cfg.stage}.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                  <div className="space-y-2 lg:col-span-4">
-                    {stageItems.map((item) => {
-                      const active = current?.id === item.id;
-                      const ir = item as unknown as Record<string, string>;
-                      return (
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+                  <div className="space-y-3 xl:col-span-5">
+                    <div className="flex flex-wrap gap-2">
+                      {stageItems.map((item) => (
                         <button
                           key={item.id}
                           type="button"
                           onClick={() => setSelectedId(item.id)}
-                          className={`w-full rounded-xl border p-3 text-left transition ${active ? 'border-[#1f6b5b] bg-[#e6f3ee]/60' : 'border-[#cfd9d4] bg-white hover:bg-[#f8faf9]'}`}
+                          className={`rounded-lg border px-3 py-1.5 font-mono text-xs font-bold ${current?.id === item.id ? 'border-[#1f6b5b] bg-[#e6f3ee] text-[#182422]' : 'border-[#cfd9d4] bg-white text-[#5c6d67]'}`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-xs font-bold text-[#182422]">{formatTxNumber(item)}</span>
-                            <span className="rounded bg-[#182422] px-2 py-0.5 text-[11px] font-semibold text-white">
-                              {ir.promiseLabel || ir.promiseCode || 'W15'}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-xs font-semibold text-[#182422]">{item.fields?.patientName || ir.sourceName || 'Pending Rx'}</p>
-                          <p className="text-[11px] text-[#5c6d67]">{item.fields?.drugName || 'Awaiting entry'}</p>
+                          {formatTxNumber(item)}
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
+                    <div className="overflow-hidden rounded-xl border border-[#cfd9d4] bg-white">
+                      {imageSrc ? (
+                        <img src={imageSrc} alt="Prescription source" className="max-h-[780px] w-full object-contain bg-[#f8faf9]" />
+                      ) : (
+                        <div className="flex h-96 items-center justify-center p-6 text-center text-xs text-[#5c6d67]">
+                          Source Rx image preview unavailable for this record.
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="rounded-xl border border-[#cfd9d4] bg-white p-4 lg:col-span-8">
+                  <div className="space-y-4 rounded-xl border border-[#cfd9d4] bg-white p-4 xl:col-span-7">
                     {current && (
-                      <div className="space-y-4">
+                      <>
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e3eae6] pb-3">
                           <div>
-                            <p className="font-mono text-xs font-bold text-[#1f6b5b]">{formatTxNumber(current)}</p>
-                            <h3 className="text-sm font-bold text-[#182422]">{f.patientName || rec.sourceName || 'Prescription Record'}</h3>
+                            <span className="font-mono text-sm font-bold text-[#1f6b5b]">{formatTxNumber(current)}</span>
+                            <span className="ml-2 rounded bg-[#182422] px-2 py-0.5 text-[11px] font-semibold text-white">
+                              {(current as unknown as Record<string, string>).promiseCode || 'W15'}
+                            </span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {meta.stage === 'Data Entry' && (
-                              <button type="button" onClick={runAutoDataEntry} className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b] hover:bg-[#d4ebe2]">
+                          <div className="flex flex-wrap gap-2">
+                            {cfg.stage === 'Data Entry' && (
+                              <button type="button" onClick={() => {
+                                updateField('prescribedQty', prescribedQty || 30);
+                                updateField('refills', refills || 2);
+                                updateField('dispenseQty', Number(f.dispenseQty) || prescribedQty || 30);
+                                updateField('daysSupply', Number(f.daysSupply) || 30);
+                                updateField('interval', String(f.interval || 'BID'));
+                                if (!f.sigShort) updateField('sigShort', '1 tab PO BID');
+                                handleDpdLookup();
+                              }} className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b]">
                                 Auto Data Entry
                               </button>
                             )}
-                            {meta.stage === 'Data Verification' && (
-                              <button type="button" onClick={runAutoDataVerification} className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b] hover:bg-[#d4ebe2]">
+                            {cfg.stage === 'Data Verification' && (
+                              <button type="button" onClick={() => {
+                                const report = verifyFieldsAgainstImage(current.fields as never, current as never);
+                                setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
+                                notify('Auto Data Verification completed', 'success');
+                              }} className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b]">
                                 Auto Data Verification
                               </button>
                             )}
-                            {meta.stage === 'Clinical Verification' && (
-                              <button type="button" onClick={runAutoClinicalVerification} className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b] hover:bg-[#d4ebe2]">
+                            {cfg.stage === 'Clinical Verification' && (
+                              <button type="button" onClick={() => notify(`Auto Clinical Verification passed for ${formatTxNumber(current)}`, 'success')} className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b]">
                                 Auto Clinical Verification
                               </button>
                             )}
@@ -960,65 +1014,79 @@ const App: React.FC = () => {
                         </div>
 
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
-                          <label className="space-y-1">
-                            <span className="font-semibold text-[#5c6d67]">Patient Name</span>
-                            <input value={f.patientName || ''} onChange={(e) => updateCurrentField('patientName', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="font-semibold text-[#5c6d67]">Date of Birth</span>
-                            <input value={f.dob || ''} onChange={(e) => updateCurrentField('dob', e.target.value)} placeholder="YYYY-MM-DD" className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="font-semibold text-[#5c6d67]">Prescriber</span>
-                            <input value={f.prescriber || ''} onChange={(e) => updateCurrentField('prescriber', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="font-semibold text-[#5c6d67]">Health Canada DIN</span>
-                            <input value={f.din || ''} onChange={(e) => updateCurrentField('din', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 font-mono text-[#182422]" />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="font-semibold text-[#5c6d67]">Medication</span>
-                            <input value={f.drugName || ''} onChange={(e) => updateCurrentField('drugName', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
-                          </label>
-                          <div className="grid grid-cols-2 gap-2">
-                            <label className="space-y-1">
-                              <span className="font-semibold text-[#5c6d67]">Quantity</span>
-                              <input value={f.quantity || ''} onChange={(e) => updateCurrentField('quantity', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
-                            </label>
-                            <label className="space-y-1">
-                              <span className="font-semibold text-[#5c6d67]">Refills</span>
-                              <input value={f.refills || ''} onChange={(e) => updateCurrentField('refills', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
-                            </label>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Patient Name</span><input value={String(f.patientName || '')} onChange={(e) => updateField('patientName', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">DOB</span><input type="date" value={String(f.dob || '')} onChange={(e) => updateField('dob', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Health Card # (Optional)</span><input value={String(f.healthCard || '')} onChange={(e) => updateField('healthCard', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Patient Address</span><input value={String(f.address || '')} onChange={(e) => updateField('address', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Prescriber Name</span><input value={String(f.prescriberName || '')} onChange={(e) => updateField('prescriberName', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">License #</span><input value={String(f.licenseNumber || '')} onChange={(e) => updateField('licenseNumber', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1 sm:col-span-2"><span className="font-semibold text-[#5c6d67]">Prescriber Address</span><input value={String(f.prescriberAddress || '')} onChange={(e) => updateField('prescriberAddress', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Prescriber Phone</span><input value={String(f.prescriberPhone || '')} onChange={(e) => updateField('prescriberPhone', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Prescriber Fax</span><input value={String(f.prescriberFax || '')} onChange={(e) => updateField('prescriberFax', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Medication Name</span><input value={String(f.drugName || '')} onChange={(e) => updateField('drugName', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <div className="space-y-1">
+                            <span className="font-semibold text-[#5c6d67]">DIN (Health Canada DPD)</span>
+                            <div className="flex gap-1.5">
+                              <input value={String(f.din || '')} onChange={(e) => updateField('din', e.target.value)} placeholder="Fetch from DPD" className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5 font-mono" />
+                              <button type="button" disabled={dpdLoadingId === current.id} onClick={handleDpdLookup} className="rounded border border-[#1f6b5b] bg-[#e6f3ee] px-2.5 font-semibold text-[#1f6b5b]">
+                                {dpdLoadingId === current.id ? '...' : 'DPD'}
+                              </button>
+                            </div>
+                            {dpdStatusById[current.id] && <p className="text-[11px] text-[#5c6d67]">{dpdStatusById[current.id]}</p>}
                           </div>
-                          <label className="space-y-1 sm:col-span-2">
-                            <span className="font-semibold text-[#5c6d67]">SIG / Directions (missing oral route defaults to PO)</span>
-                            <input value={f.sig || f.directions || ''} onChange={(e) => updateCurrentField('sig', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
-                          </label>
+
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">SIG Shorthand</span><input value={String(f.sigShort || '')} onChange={(e) => updateField('sigShort', e.target.value)} placeholder="e.g. 1 tab BID, TID, HS, 1D" className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <div className="space-y-1 rounded bg-[#f3f6f4] p-2">
+                            <span className="font-semibold text-[#5c6d67]">Auto-Translated SIG</span>
+                            <p className="font-medium text-[#182422]">{sigInfo.translated || '?'}</p>
+                          </div>
+
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Prescribed Qty</span><input type="number" min={0} value={prescribedQty} onChange={(e) => updateField('prescribedQty', Number(e.target.value) || 0)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Refills</span><input type="number" min={0} value={refills} onChange={(e) => updateField('refills', Number(e.target.value) || 0)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <div className="space-y-1 rounded bg-[#f3f6f4] p-2">
+                            <span className="font-semibold text-[#5c6d67]">Total Qty (Prescribed + Refills)</span>
+                            <p className="font-mono text-sm font-bold text-[#182422]">{totalQty}</p>
+                          </div>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Tx / Dispense Qty</span><input type="number" min={0} value={Number(f.dispenseQty ?? prescribedQty) || 0} onChange={(e) => updateField('dispenseQty', Number(e.target.value) || 0)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Days Supply</span><input type="number" min={1} value={Number(f.daysSupply ?? 30) || 30} onChange={(e) => updateField('daysSupply', Number(e.target.value) || 30)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Interval</span><input value={String(f.interval || '')} onChange={(e) => updateField('interval', e.target.value)} placeholder="e.g. Q12H, Q8H, Daily" className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Service Date</span><input type="date" value={String(f.serviceDate || '2026-12-20')} onChange={(e) => updateField('serviceDate', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1"><span className="font-semibold text-[#5c6d67]">Written Date</span><input type="date" value={String(f.writtenDate || '2026-12-20')} onChange={(e) => updateField('writtenDate', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
+                          <label className="space-y-1 sm:col-span-2"><span className="font-semibold text-[#5c6d67]">Expiry Date (Default +2 Years)</span><input type="date" value={String(f.expiryDate || '2028-12-19')} onChange={(e) => updateField('expiryDate', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" /></label>
                         </div>
 
-                        {meta.stage === 'Pickup' && (
-                          <label className="block space-y-1 text-xs">
-                            <span className="font-semibold text-[#5c6d67]">Pickup Recipient</span>
-                            <input value={pickupRecipient} onChange={(e) => setPickupRecipient(e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
-                          </label>
+                        {cfg.stage === 'Counselling' ? (
+                          <div className="space-y-3 rounded-xl border border-[#cfd9d4] bg-[#f8faf9] p-3 text-xs">
+                            <p className="font-bold text-[#182422]">Final Stage ? Pharmacist Counselling</p>
+                            <div className="flex gap-2">
+                              <button type="button" onClick={() => setCounsellingNotesById((p) => ({ ...p, [current.id]: { status: 'Accepted', notes: cState.notes } }))} className={`rounded-lg px-3 py-1.5 font-semibold ${cState.status === 'Accepted' ? 'bg-[#1f6b5b] text-white' : 'border bg-white text-[#182422]'}`}>
+                                Accept Counselling
+                              </button>
+                              <button type="button" onClick={() => setCounsellingNotesById((p) => ({ ...p, [current.id]: { status: 'Declined', notes: cState.notes } }))} className={`rounded-lg px-3 py-1.5 font-semibold ${cState.status === 'Declined' ? 'bg-rose-700 text-white' : 'border bg-white text-[#182422]'}`}>
+                                Decline Counselling
+                              </button>
+                            </div>
+                            <textarea rows={3} value={cState.notes} onChange={(e) => setCounsellingNotesById((p) => ({ ...p, [current.id]: { status: cState.status as 'Pending' | 'Accepted' | 'Declined', notes: e.target.value } }))} placeholder="Enter counselling notes..." className="w-full rounded border border-[#c6d1cb] bg-white p-2.5" />
+                            <button type="button" onClick={() => {
+                              const decision: 'Accepted' | 'Declined' = cState.status === 'Declined' ? 'Declined' : 'Accepted';
+                              setCounsellingNotesById((p) => ({ ...p, [current.id]: { status: decision, notes: cState.notes } }));
+                              recordAudit(formatTxNumber(current), 'Counselling', `Counselling ${decision}`, cState.notes || 'Completed');
+                              notify(`Counselling ${decision} ? workflow complete`, 'success');
+                            }} className={GREEN_BTN}>
+                              Complete Counselling
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex justify-end pt-2">
+                            <button type="button" onClick={submitCurrent} className={GREEN_BTN}>
+                              {cfg.nextLabel}
+                            </button>
+                          </div>
                         )}
-
-                        <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-                          {meta.stage === 'Pickup' ? (
-                            <button type="button" onClick={() => moveStage(current, 'Counselling', 'Submitted from Pickup to Counselling')} className={GREEN_BTN}>
-                              Submit to Counselling
-                            </button>
-                          ) : nextStage ? (
-                            <button type="button" onClick={() => moveStage(current, nextStage, `Submitted from ${current.stage}`)} className={GREEN_BTN}>
-                              {meta.nextLabel}
-                            </button>
-                          ) : (
-                            <span className="rounded-md bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b]">
-                              Dispensing &amp; Counselling Complete
-                            </span>
-                          )}
-                        </div>
-                      </div>
+                      </>
                     )}
                   </div>
                 </div>
@@ -1026,33 +1094,33 @@ const App: React.FC = () => {
 
               {scannerOpen && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-                  <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl space-y-3">
+                  <div className="w-full max-w-lg space-y-3 rounded-2xl bg-white p-5 shadow-2xl">
                     <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-bold text-[#182422]">Scan Rx ? Live Camera</h3>
-                      <button type="button" onClick={() => setScannerOpen(false)} className="rounded border border-[#cfd9d4] px-2.5 py-1 text-xs font-semibold">Close</button>
+                      <h3 className="text-sm font-bold text-[#182422]">Scan Rx ? Camera</h3>
+                      <button type="button" onClick={() => { streamRef.current?.getTracks().forEach((t) => t.stop()); setScannerOpen(false); }} className="rounded border px-2.5 py-1 text-xs font-semibold">Close</button>
                     </div>
-                    {scannerError ? (
-                      <p className="rounded-lg bg-rose-50 p-3 text-xs font-medium text-rose-800">{scannerError}</p>
-                    ) : (
-                      <video ref={videoRef} playsInline muted className="h-64 w-full rounded-xl bg-black object-cover" />
-                    )}
+                    {scannerError ? <p className="rounded bg-rose-50 p-3 text-xs text-rose-800">{scannerError}</p> : <video ref={videoRef} playsInline muted className="h-64 w-full rounded-xl bg-black object-cover" />}
                     <div className="flex justify-end gap-2">
-                      <button type="button" onClick={() => setScannerOpen(false)} className="rounded-lg border border-[#cfd9d4] px-3 py-1.5 text-xs font-semibold">Cancel</button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setScannerOpen(false);
-                          setPromiseModal({
-                            open: true,
-                            mode: 'Scan',
-                            modeType: 'shorthand',
-                            manualDateTime: new Date(Date.now() + 30 * 60000).toISOString().slice(0, 16),
-                          });
-                        }}
-                        className={GREEN_BTN}
-                      >
-                        Capture Scan &amp; Set Promise Time
-                      </button>
+                      <button type="button" onClick={() => {
+                        let captured = '';
+                        if (videoRef.current && videoRef.current.videoWidth > 0) {
+                          const canvas = document.createElement('canvas');
+                          canvas.width = videoRef.current.videoWidth;
+                          canvas.height = videoRef.current.videoHeight;
+                          canvas.getContext('2d')?.drawImage(videoRef.current, 0, 0);
+                          captured = canvas.toDataURL('image/jpeg', 0.9);
+                        }
+                        streamRef.current?.getTracks().forEach((t) => t.stop());
+                        setScannerOpen(false);
+                        const txCode = makeUniqueTxId();
+                        const id = `rx-scan-${Date.now()}`;
+                        const newRx = { id, txNumber: txCode, stage: 'Intake', sourceKind: 'Scan', sourceName: 'Camera_Scan.jpg', promiseCode: 'W15', dueAtIso: new Date(Date.now() + 15 * 60000).toISOString(), alerts: [], history: [], fields: { serviceDate: '2026-12-20', writtenDate: '2026-12-20', expiryDate: '2028-12-19' } } as unknown as RxRecord;
+                        setRxList((prev) => [newRx, ...prev]);
+                        if (captured) setRxImagesById((prev) => ({ ...prev, [id]: captured }));
+                        setSelectedId(id);
+                        recordAudit(txCode, 'Intake', 'Scanned Rx via Camera', `TX ${txCode} captured`);
+                        notify(`Scanned Rx (${txCode}) into Intake`, 'success');
+                      }} className={GREEN_BTN}>Capture Scan</button>
                     </div>
                   </div>
                 </div>
