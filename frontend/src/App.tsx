@@ -136,7 +136,10 @@ export const App: React.FC = () => {
   const [pinInput, setPinInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('workflow');
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [promiseTimeInput, setPromiseTimeInput] = useState<string>('W15');
+  const [promiseTimeModal, setPromiseTimeModal] = useState<{ mode: 'Upload' | 'Scan'; open: boolean }>({ mode: 'Upload', open: false });
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [promiseTimeInput, setPromiseTimeInput] = useState<string>('W15');
   const [rxList, setRxList] = useState<RxRecord[]>(() => buildSamplePrescriptions());
@@ -1022,6 +1025,57 @@ export const App: React.FC = () => {
           </div>
         )}
       </main>
+      {promiseTimeModal.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-slate-200 space-y-4">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                {promiseTimeModal.mode} Rx ? Promise Time
+              </div>
+              <h3 className="text-lg font-bold text-slate-900">Set Pickup Promise Time</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Use <strong>W</strong> / <strong>W30</strong> (waiter mins), <strong>5m</strong>, <strong>1h</strong>, <strong>4h</strong>, or <strong>1d</strong>.
+              </p>
+            </div>
+            <input
+              autoFocus
+              value={promiseTimeInput}
+              onChange={(e) => setPromiseTimeInput(e.target.value)}
+              placeholder="e.g. W15, W30, 5m, 1h, 1d"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm uppercase focus:outline-none focus:ring-2 focus:ring-emerald-600"
+            />
+            <div className="flex items-center justify-between text-xs bg-emerald-50 text-emerald-900 px-3 py-2 rounded-lg border border-emerald-200">
+              <span>Parsed target:</span>
+              <span className="font-semibold">
+                {parsePromiseTime(promiseTimeInput).code} ? {parsePromiseTime(promiseTimeInput).label}
+              </span>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPromiseTimeModal((m) => ({ ...m, open: false }))}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const mode = promiseTimeModal.mode;
+                  setPromiseTimeModal((m) => ({ ...m, open: false }));
+                  setActiveTab('workflow');
+                  const el = document.getElementById(mode === 'Scan' ? 'rx-scan-input' : 'rx-upload-input');
+                  if (el instanceof HTMLInputElement) el.click();
+                }}
+                className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold cursor-pointer"
+              >
+                Continue to {promiseTimeModal.mode}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 };
