@@ -2,10 +2,11 @@
 import {
   buildSamplePrescriptions,
   DEFAULT_USERS,
-  lookupCanadianDin,
+  fetchDinOnlyIfExists,
   renderPrescriptionImageDataUrl,
   runClinicalEngine,
 } from './data/samples';
+import { translateSigShorthand } from './utils/sig';
 import { addTwoYearsIso, computeTotalQty, emptyFields, validateRxFields } from './utils/validation';
 import {
   ROLE_ALLOWED_STAGES,
@@ -49,10 +50,10 @@ const SectionCard: React.FC<{
   errors: Record<string, string>;
   onChange: (k: keyof RxFields, v: string) => void;
 }> = ({ step, title, meta, items, values, errors, onChange }) => (
-  <section className="w-full rounded-xl border border-[#cfd9d4] bg-[#fafbf9] p-4 shadow-[0_1px_2px_rgba(16,28,25,0.04)]">
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#e2e8e4] pb-2">
-      <div className="flex items-center gap-2.5">
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#23584f] font-mono text-[11px] font-bold text-[#f4f7f5]">
+  <section className="w-full rounded-lg border border-[#cfd9d4] bg-[#fafbf9] p-3.5 shadow-[0_1px_2px_rgba(16,28,25,0.04)]">
+    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#e2e8e4] pb-1.5">
+      <div className="flex items-center gap-2">
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#23584f] font-mono text-[10px] font-bold text-[#f4f7f5]">
           {step}
         </span>
         <div>
@@ -61,7 +62,7 @@ const SectionCard: React.FC<{
         </div>
       </div>
     </div>
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6">
       {items.map((item) => {
         const err = errors[item.key];
         return (
@@ -96,7 +97,7 @@ const SectionCard: React.FC<{
 
 export const App: React.FC = () => {
   const [users, setUsers] = useState<StaffUser[]>(() => {
-    const saved = localStorage.getItem('smartrx_users_v5');
+    const saved = localStorage.getItem('smartrx_users_v6');
     return saved ? (JSON.parse(saved) as StaffUser[]) : DEFAULT_USERS;
   });
   const [currentUser, setCurrentUser] = useState<StaffUser | null>(null);
@@ -113,10 +114,13 @@ export const App: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string>('rx-maple-1');
   const [auditLog, setAuditLog] = useState<AuditEvent[]>([]);
   const [toast, setToast] = useState<string | null>(null);
-  const [autoEntering, setAutoEntering] = useState<boolean>(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [declineNote, setDeclineNote] = useState<string>('');
+  const [showDeclineBox, setShowDeclineBox] = useState<boolean>(false);
   const [pickupRecipient, setPickupRecipient] = useState('Patient (In-Person)');
   const uploadRef = useRef<HTMLInputElement>(null);
   const scanRef = useRef<HTMLInputElement>(null);
+  const toastTimer = useRef<number | null>(null);
 
   const [userForm, setUserForm] = useState({
     fullName: '',
@@ -130,7 +134,7 @@ export const App: React.FC = () => {
   const [resetPassword, setResetPassword] = useState<string>('newpass123');
 
   useEffect(() => {
-    localStorage.setItem('smartrx_users_v5', JSON.stringify(users));
+    localStorage.setItem('smartrx_users_v6', JSON.stringify(users));
   }, [users]);
 
   useEffect(() => {
@@ -143,7 +147,8 @@ export const App: React.FC = () => {
 
   const notify = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 4000);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3200);
   };
 
   const isAdmin = currentUser?.role === 'Pharmacy Owner' || currentUser?.role === 'Pharmacy Manager';
@@ -189,7 +194,7 @@ export const App: React.FC = () => {
     setSessionStart(Date.now());
     setPinLocked(false);
     setAuthError(null);
-    notify(`Signed in as ${match.fullName} (${match.role}).`);
+    notify(`Signed in as ${match.fullName}`);
   };
 
   const handlePinUnlock = (e: React.FormEvent) => {
@@ -225,25 +230,24 @@ export const App: React.FC = () => {
     setRxList((prev) => [newRx, ...prev]);
     setSelectedId(id);
     recordAudit(newRx.groundTruth.rxNumber, 'Intake', `${sourceKind} Rx`, file.name);
+    notify(`Queued ${file.name} in Intake`);
   };
 
   const handleAutoDataEntry = async (rx: RxRecord) => {
-    if (!currentUser || autoEntering) return;
-    setAutoEntering(true);
-    const targetDin = rx.fields.din.trim() || rx.groundTruth.din;
-    const dpdHit = await lookupCanadianDin(targetDin);
+    if (!currentUser || busyAction) return;
+    setBusyAction('entry');
+    const din = await fetchDinOnlyIfExists(rx.fields.drugName || rx.groundTruth.drugName, rx.fields.din);
     const now = new Date().toLocaleTimeString();
 
     setRxList((prev) =>
       prev.map((item) => {
         if (item.id !== rx.id) return item;
         const nextStage: WorkflowStage = allowedStages.includes('Data Entry') ? 'Data Entry' : item.stage;
+        const sigShort = item.groundTruth.sigShorthand;
         const mergedFields: RxFields = {
           ...item.groundTruth,
-          din: dpdHit?.din ?? item.groundTruth.din,
-          drugName: dpdHit?.drugName ?? item.groundTruth.drugName,
-          strength: dpdHit?.strength ?? item.groundTruth.strength,
-          dosageForm: dpdHit?.dosageForm ?? item.groundTruth.dosageForm,
+          din: din || item.fields.din,
+          sigTranslated: translateSigShorthand(sigShort) || item.groundTruth.sigTranslated,
           totalQty: computeTotalQty(item.groundTruth.prescribedQty, item.groundTruth.refills),
         };
         const updated: RxRecord = {
@@ -259,9 +263,7 @@ export const App: React.FC = () => {
               action: 'Auto Data Entry',
               actor: currentUser.fullName,
               role: currentUser.role,
-              note: dpdHit
-                ? `Auto-entered + DIN ${dpdHit.din} (${dpdHit.source})`
-                : 'Auto-entered prescription fields',
+              note: din ? `Populated fields + DIN ${din}` : 'Populated fields (DIN not found)',
             },
             ...item.history,
           ],
@@ -271,25 +273,85 @@ export const App: React.FC = () => {
       })
     );
 
-    setAutoEntering(false);
-    recordAudit(
-      rx.groundTruth.rxNumber,
-      'Data Entry',
-      'Auto Data Entry',
-      dpdHit ? `DIN ${dpdHit.din} (${dpdHit.source})` : 'Entered all Rx fields'
+    setBusyAction(null);
+    recordAudit(rx.groundTruth.rxNumber, 'Data Entry', 'Auto Data Entry', din ? `DIN ${din}` : 'Fields populated');
+    notify('Auto Data Entry completed');
+  };
+
+  const handleAutoDataVerification = (rx: RxRecord) => {
+    if (!currentUser || busyAction) return;
+    setBusyAction('dataVerify');
+    const errs = Object.keys(validateRxFields(rx.fields));
+    const now = new Date().toLocaleTimeString();
+    setRxList((prev) =>
+      prev.map((item) =>
+        item.id === rx.id
+          ? {
+              ...item,
+              dataVerifiedBy: errs.length === 0 ? currentUser.fullName : item.dataVerifiedBy,
+              history: [
+                {
+                  id: `h-${Date.now()}`,
+                  at: now,
+                  stage: item.stage,
+                  action: 'Auto Data Verification',
+                  actor: currentUser.fullName,
+                  role: currentUser.role,
+                  note: errs.length === 0 ? 'All required fields passed format checks' : `Issues: ${errs.join(', ')}`,
+                },
+                ...item.history,
+              ],
+            }
+          : item
+      )
     );
-    notify(
-      dpdHit
-        ? `Auto Data Entry + DIN ${dpdHit.din} completed by ${currentUser.fullName}.`
-        : `Auto Data Entry completed by ${currentUser.fullName}.`
+    setBusyAction(null);
+    recordAudit(rx.fields.rxNumber || rx.groundTruth.rxNumber, rx.stage, 'Auto Data Verification', errs.length === 0 ? 'Passed' : errs.join(', '));
+    notify(errs.length === 0 ? 'Auto Data Verification passed' : `Auto Data Verification found ${errs.length} issue(s)`);
+  };
+
+  const handleAutoClinicalVerification = (rx: RxRecord) => {
+    if (!currentUser || busyAction) return;
+    setBusyAction('clinicalVerify');
+    const alerts = runClinicalEngine(rx);
+    const now = new Date().toLocaleTimeString();
+    setRxList((prev) =>
+      prev.map((item) =>
+        item.id === rx.id
+          ? {
+              ...item,
+              alerts,
+              clinicalVerifiedBy: currentUser.fullName,
+              history: [
+                {
+                  id: `h-${Date.now()}`,
+                  at: now,
+                  stage: item.stage,
+                  action: 'Auto Clinical Verification',
+                  actor: currentUser.fullName,
+                  role: currentUser.role,
+                  note: `Agent checked DDI/Allergy/Dose (${alerts.length} flag(s))`,
+                },
+                ...item.history,
+              ],
+            }
+          : item
+      )
     );
+    setBusyAction(null);
+    recordAudit(rx.fields.rxNumber || rx.groundTruth.rxNumber, rx.stage, 'Auto Clinical Verification', `${alerts.length} flag(s)`);
+    notify(`Auto Clinical Verification completed (${alerts.length} flag(s))`);
   };
 
   const updateField = (rxId: string, key: keyof RxFields, value: string) => {
     setRxList((prev) =>
       prev.map((item) => {
         if (item.id !== rxId) return item;
-        const nextFields = { ...item.fields, [key]: value };
+        const nextFields: RxFields = { ...item.fields, [key]: value };
+        if (key === 'sigShorthand') {
+          const translated = translateSigShorthand(value);
+          if (translated) nextFields.sigTranslated = translated;
+        }
         if (key === 'prescribedQty' || key === 'refills') {
           nextFields.totalQty = computeTotalQty(nextFields.prescribedQty, nextFields.refills);
         }
@@ -304,18 +366,18 @@ export const App: React.FC = () => {
     );
   };
 
-  const handleMoveToStage = (rx: RxRecord, target: WorkflowStage) => {
+  const moveStage = (rx: RxRecord, target: WorkflowStage, actionLabel: string) => {
     if (!currentUser) return;
     if (!allowedStages.includes(target)) {
-      notify(`Restricted: ${currentUser.role} cannot access ${target}.`);
+      notify(`Restricted: ${currentUser.role} cannot access ${target}`);
       return;
     }
     if (target === 'Clinical Verification' && Object.keys(validateRxFields(rx.fields)).length > 0) {
-      notify('Resolve highlighted field validation errors first.');
+      notify('Fix highlighted field errors before Clinical Verification');
       return;
     }
     if (target === 'Adjudication' && !isPharmacist && rx.alerts.some((a) => a.severity === 'High')) {
-      notify('High-severity clinical alert requires Pharmacist/Manager/Owner review.');
+      notify('High clinical alert requires Pharmacist/Manager/Owner review');
       return;
     }
     const now = new Date().toLocaleTimeString();
@@ -328,12 +390,50 @@ export const App: React.FC = () => {
               dataVerifiedBy: target === 'Clinical Verification' ? currentUser.fullName : item.dataVerifiedBy,
               clinicalVerifiedBy: target === 'Adjudication' ? currentUser.fullName : item.clinicalVerifiedBy,
               productCheckedBy: target === 'Packaging' ? currentUser.fullName : item.productCheckedBy,
-              history: [{ id: `h-${Date.now()}`, at: now, stage: target, action: `Stage -> ${target}`, actor: currentUser.fullName, role: currentUser.role, note: `Moved to ${target}` }, ...item.history],
+              history: [{ id: `h-${Date.now()}`, at: now, stage: target, action: actionLabel, actor: currentUser.fullName, role: currentUser.role, note: `Moved to ${target}` }, ...item.history],
             }
           : item
       )
     );
-    recordAudit(rx.fields.rxNumber || rx.groundTruth.rxNumber, target, 'Stage Transition', `Moved to ${target}`);
+    setShowDeclineBox(false);
+    setDeclineNote('');
+    recordAudit(rx.fields.rxNumber || rx.groundTruth.rxNumber, target, actionLabel, `Moved to ${target}`);
+    notify(`Moved to ${target}`);
+  };
+
+  const handleDeclineToPrevious = (rx: RxRecord) => {
+    if (!currentUser) return;
+    const idx = WORKFLOW_STAGES.indexOf(rx.stage);
+    const prevStage = idx > 0 ? WORKFLOW_STAGES[idx - 1] : 'Intake';
+    const note = declineNote.trim() || 'Declined during review — needs correction';
+    const now = new Date().toLocaleTimeString();
+
+    setRxList((prev) =>
+      prev.map((item) =>
+        item.id === rx.id
+          ? {
+              ...item,
+              stage: prevStage,
+              history: [
+                {
+                  id: `h-${Date.now()}`,
+                  at: now,
+                  stage: prevStage,
+                  action: `Declined at ${rx.stage}`,
+                  actor: currentUser.fullName,
+                  role: currentUser.role,
+                  note,
+                },
+                ...item.history,
+              ],
+            }
+          : item
+      )
+    );
+    setShowDeclineBox(false);
+    setDeclineNote('');
+    recordAudit(rx.fields.rxNumber || rx.groundTruth.rxNumber, prevStage, `Declined (${rx.stage})`, note);
+    notify(`Declined & returned to ${prevStage}`);
   };
 
   const handleCompletePickup = (rx: RxRecord) => {
@@ -352,6 +452,7 @@ export const App: React.FC = () => {
       )
     );
     recordAudit(rx.fields.rxNumber || rx.groundTruth.rxNumber, 'Pickup', 'Dispensed', pickupRecipient);
+    notify('Pickup completed');
   };
 
   const handleCreateUser = (e: React.FormEvent) => {
@@ -370,6 +471,7 @@ export const App: React.FC = () => {
     setUsers((prev) => [...prev, created]);
     recordAudit('ADMIN', 'Intake', 'User Created', `${created.fullName} (${created.role})`);
     setUserForm({ fullName: '', username: '', password: 'password123', pin: '7777', role: 'Pharmacy Assistant', licenseNumber: '' });
+    notify(`Created ${created.fullName}`);
   };
 
   const handleResetPassword = (e: React.FormEvent) => {
@@ -378,16 +480,16 @@ export const App: React.FC = () => {
     setUsers((prev) => prev.map((u) => (u.id === resetTargetId ? { ...u, password: resetPassword.trim() } : u)));
     const target = users.find((u) => u.id === resetTargetId);
     recordAudit('ADMIN', 'Intake', 'Password Reset', target?.fullName ?? resetTargetId);
-    notify(`Password updated for ${target?.fullName ?? 'user'}.`);
+    notify(`Password updated for ${target?.fullName ?? 'user'}`);
   };
 
   if (!currentUser) {
     return (
-      <div className="flex min-h-screen w-full items-center justify-center bg-[#182422] p-6">
-        <div className="w-full max-w-md rounded-2xl border border-[#2f433f] bg-[#fafbf9] p-8 shadow-2xl">
+      <div className="flex min-h-screen w-full items-center justify-center bg-[#182422] p-4">
+        <div className="w-full max-w-md rounded-2xl border border-[#2f433f] bg-[#fafbf9] p-7 shadow-2xl">
           <p className="text-xs font-bold uppercase tracking-widest text-[#23584f]">SmartRx Enterprise v2</p>
           <h1 className="mt-1 text-2xl font-bold text-[#182422]">Pharmacy Workstation Login</h1>
-          <form onSubmit={handleLogin} className="mt-6 space-y-4">
+          <form onSubmit={handleLogin} className="mt-5 space-y-3.5">
             <label className="block text-xs font-semibold text-[#33433e]">
               Username
               <input value={username} onChange={(e) => setUsername(e.target.value)} className="mt-1 w-full rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-2 text-sm" />
@@ -397,13 +499,8 @@ export const App: React.FC = () => {
               <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-2 text-sm" />
             </label>
             {authError && <p className="text-xs font-semibold text-[#a33b30]">{authError}</p>}
-            <button type="submit" className="w-full rounded-lg bg-[#23584f] py-2.5 text-sm font-semibold text-[#fafbf9] hover:bg-[#1b453e]">
-              Sign In
-            </button>
+            <button type="submit" className="w-full rounded-lg bg-[#23584f] py-2.5 text-sm font-semibold text-[#fafbf9] hover:bg-[#1b453e]">Sign In</button>
           </form>
-          <div className="mt-5 rounded-xl bg-[#edf2ef] p-3 text-[11px] text-[#495c55]">
-            Demo (pw: <code className="font-mono">password123</code>): owner (1111) · manager (2222) · rph (3333) · tech (4444) · assistant (5555) · intern (6666)
-          </div>
         </div>
       </div>
     );
@@ -411,11 +508,11 @@ export const App: React.FC = () => {
 
   if (pinLocked) {
     return (
-      <div className="flex min-h-screen w-full items-center justify-center bg-[#182422] p-6">
-        <div className="w-full max-w-sm rounded-2xl bg-[#fafbf9] p-8 text-center shadow-2xl">
+      <div className="flex min-h-screen w-full items-center justify-center bg-[#182422] p-4">
+        <div className="w-full max-w-sm rounded-2xl bg-[#fafbf9] p-7 text-center shadow-2xl">
           <p className="text-xs font-bold uppercase tracking-widest text-[#946326]">12-Hour PIN Re-Auth</p>
           <h2 className="mt-1 text-lg font-bold text-[#182422]">{currentUser.fullName}</h2>
-          <form onSubmit={handlePinUnlock} className="mt-5 space-y-3">
+          <form onSubmit={handlePinUnlock} className="mt-4 space-y-3">
             <input type="password" maxLength={4} value={pinInput} onChange={(e) => setPinInput(e.target.value)} placeholder="4-digit PIN" className="w-full rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-2.5 text-center font-mono text-xl tracking-[0.4em]" />
             {authError && <p className="text-xs font-semibold text-[#a33b30]">{authError}</p>}
             <button type="submit" className="w-full rounded-lg bg-[#23584f] py-2.5 text-sm font-semibold text-[#fafbf9]">Unlock</button>
@@ -426,15 +523,20 @@ export const App: React.FC = () => {
   }
 
   const pickupQueue = rxList.filter((r) => r.stage === 'Pickup');
+  const stageIdx = selectedRx ? WORKFLOW_STAGES.indexOf(selectedRx.stage) : -1;
+  const nextStage = stageIdx >= 0 && stageIdx < WORKFLOW_STAGES.length - 1 ? WORKFLOW_STAGES[stageIdx + 1] : null;
+  const isReviewStage =
+    selectedRx?.stage === 'Data Verification' ||
+    selectedRx?.stage === 'Clinical Verification' ||
+    selectedRx?.stage === 'Product Check';
 
   return (
-    <div className="flex min-h-screen w-full flex-col bg-[#eaf0ed] text-[#182422]">
-      {/* Full-width top bar — no sidebar */}
-      <header className="sticky top-0 z-20 flex w-full flex-wrap items-center justify-between gap-3 border-b border-[#cfd9d4] bg-[#182422] px-4 py-2.5 text-[#e5ece8]">
-        <div className="flex flex-wrap items-center gap-4">
-          <div>
-            <span className="text-sm font-bold text-[#fafbf9]">SmartRx v2</span>
-            <span className="ml-2 text-[11px] text-[#98cfc4]">{currentUser.fullName} · {currentUser.role}</span>
+    <div className="flex min-h-screen w-full max-w-none flex-col bg-[#eaf0ed] text-[#182422]">
+      <header className="sticky top-0 z-20 flex w-full flex-wrap items-center justify-between gap-2 border-b border-[#2b3e3a] bg-[#182422] px-3 py-2 text-[#e5ece8]">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="text-xs">
+            <span className="font-bold text-[#fafbf9]">SmartRx v2</span>
+            <span className="ml-2 text-[#98cfc4]">{currentUser.fullName} · {currentUser.role}</span>
           </div>
           <nav className="flex flex-wrap items-center gap-1">
             {(
@@ -450,7 +552,7 @@ export const App: React.FC = () => {
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                className={`rounded px-2.5 py-1 text-xs font-semibold ${
                   activeTab === id ? 'bg-[#23584f] text-[#fafbf9]' : 'text-[#c0ceca] hover:bg-[#243532]'
                 }`}
               >
@@ -459,42 +561,44 @@ export const App: React.FC = () => {
             ))}
           </nav>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <input ref={uploadRef} type="file" accept="image/*" onChange={(e) => handleFileIntake(e, 'Upload')} className="hidden" />
           <input ref={scanRef} type="file" accept="image/*" capture="environment" onChange={(e) => handleFileIntake(e, 'Scan')} className="hidden" />
-          <button type="button" onClick={() => uploadRef.current?.click()} className="rounded-md border border-[#3a524d] bg-[#243532] px-2.5 py-1.5 text-xs font-semibold text-[#e5ece8] hover:bg-[#2f4541]">Upload Rx</button>
-          <button type="button" onClick={() => scanRef.current?.click()} className="rounded-md bg-[#2c6e63] px-2.5 py-1.5 text-xs font-semibold text-[#fafbf9] hover:bg-[#23584f]">Scan Rx</button>
-          <button type="button" onClick={() => setPinLocked(true)} className="rounded-md border border-[#3a524d] px-2.5 py-1.5 text-xs hover:bg-[#243532]">PIN Lock</button>
-          <button type="button" onClick={() => setCurrentUser(null)} className="rounded-md border border-[#3a524d] px-2.5 py-1.5 text-xs text-[#e5a39c] hover:bg-[#243532]">Sign Out</button>
+          <button type="button" onClick={() => uploadRef.current?.click()} className="rounded border border-[#3a524d] bg-[#243532] px-2.5 py-1 text-xs font-semibold hover:bg-[#2f4541]">Upload Rx</button>
+          <button type="button" onClick={() => scanRef.current?.click()} className="rounded bg-[#2c6e63] px-2.5 py-1 text-xs font-semibold text-[#fafbf9] hover:bg-[#23584f]">Scan Rx</button>
+          <button type="button" onClick={() => setPinLocked(true)} className="rounded border border-[#3a524d] px-2.5 py-1 text-xs hover:bg-[#243532]">PIN Lock</button>
+          <button type="button" onClick={() => setCurrentUser(null)} className="rounded border border-[#3a524d] px-2.5 py-1 text-xs text-[#e5a39c] hover:bg-[#243532]">Sign Out</button>
         </div>
       </header>
 
       {toast && (
-        <div className="w-full border-b border-[#b9d4ca] bg-[#dcebe6] px-4 py-1.5 text-xs font-semibold text-[#1e4e46]">
+        <div className="w-full border-b border-[#b4d2c7] bg-[#d8eae4] px-3 py-1.5 text-xs font-semibold text-[#19473f]">
           {toast}
         </div>
       )}
 
-      <main className="w-full max-w-none flex-1 space-y-3 p-3.5">
+      <main className="w-full max-w-none flex-1 space-y-2.5 px-2.5 py-2.5">
         {activeTab === 'workflow' && (
           <>
             <div className="grid w-full grid-cols-2 gap-1.5 sm:grid-cols-5 lg:grid-cols-10">
               {WORKFLOW_STAGES.map((stage) => {
                 const permitted = allowedStages.includes(stage);
                 const count = rxList.filter((r) => r.stage === stage).length;
+                const activeStage = selectedRx?.stage === stage;
                 return (
                   <div
                     key={stage}
-                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
-                      permitted ? 'border-[#cfd9d4] bg-[#fafbf9]' : 'border-[#d6deda] bg-[#dfe6e2] opacity-55'
+                    className={`rounded-md border px-2 py-1 text-[11px] ${
+                      activeStage
+                        ? 'border-[#23584f] bg-[#e3efe9]'
+                        : permitted
+                        ? 'border-[#cfd9d4] bg-[#fafbf9]'
+                        : 'border-[#d6deda] bg-[#dfe6e2] opacity-55'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="truncate font-semibold">{stage}</span>
-                      <span className={`rounded-full px-1.5 text-[10px] font-bold ${count ? 'bg-[#23584f] text-[#fafbf9]' : 'bg-[#d4ddd8] text-[#53645e]'}`}>
-                        {count}
-                      </span>
+                      <span className={`rounded-full px-1.5 text-[10px] font-bold ${count ? 'bg-[#23584f] text-[#fafbf9]' : 'bg-[#d4ddd8] text-[#53645e]'}`}>{count}</span>
                     </div>
                   </div>
                 );
@@ -507,24 +611,22 @@ export const App: React.FC = () => {
                   key={rx.id}
                   type="button"
                   onClick={() => setSelectedId(rx.id)}
-                  className={`shrink-0 rounded-lg border px-3.5 py-2 text-left text-xs ${
+                  className={`shrink-0 rounded-md border px-3 py-1.5 text-left text-xs ${
                     selectedRx?.id === rx.id ? 'border-[#23584f] bg-[#fafbf9] ring-2 ring-[#23584f]/25' : 'border-[#cfd9d4] bg-[#f2f5f3]'
                   }`}
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold">{rx.fields.rxNumber || rx.groundTruth.rxNumber}</span>
-                    <span className="rounded bg-[#d8eae4] px-1.5 py-0.5 text-[10px] font-semibold text-[#1e4e46]">{rx.stage}</span>
-                  </div>
-                  <p className="mt-0.5 font-medium">{rx.sourceLabel}</p>
+                  <span className="font-mono font-bold">{rx.fields.rxNumber || rx.groundTruth.rxNumber}</span>
+                  <span className="ml-2 rounded bg-[#d8eae4] px-1.5 py-0.5 text-[10px] font-semibold text-[#1e4e46]">{rx.stage}</span>
+                  <p className="mt-0.5 text-[11px] font-medium">{rx.sourceLabel}</p>
                 </button>
               ))}
             </div>
 
             {selectedRx && (
-              <div className="grid w-full grid-cols-1 gap-4 lg:grid-cols-12">
-                <div className="lg:col-span-4 xl:col-span-3">
-                  <div className="sticky top-16 overflow-hidden rounded-xl border border-[#cfd9d4] bg-[#fafbf9] p-2 shadow-sm">
-                    <p className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-[#5c6d67]">Source Rx Image</p>
+              <div className="grid w-full grid-cols-1 gap-3 lg:grid-cols-12">
+                <div className="lg:col-span-3 xl:col-span-2">
+                  <div className="sticky top-12 overflow-hidden rounded-lg border border-[#cfd9d4] bg-[#fafbf9] p-1.5 shadow-sm">
+                    <p className="mb-1 px-1 text-[10px] font-bold uppercase tracking-wider text-[#5c6d67]">Rx Image</p>
                     <img
                       src={selectedRx.sourceImageUrl || renderPrescriptionImageDataUrl(selectedRx.groundTruth)}
                       alt={selectedRx.sourceLabel}
@@ -533,34 +635,66 @@ export const App: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="space-y-3 lg:col-span-8 xl:col-span-9">
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#cfd9d4] bg-[#fafbf9] px-4 py-2.5">
+                <div className="space-y-2.5 lg:col-span-9 xl:col-span-10">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#cfd9d4] bg-[#fafbf9] px-3.5 py-2.5">
                     <div className="text-xs">
                       <span className="font-bold">Stage: {selectedRx.stage}</span>
                       <span className="ml-3 text-[#5c6d67]">
                         Data Ver: {selectedRx.dataVerifiedBy ?? '—'} · Clinical: {selectedRx.clinicalVerifiedBy ?? '—'} · Product: {selectedRx.productCheckedBy ?? '—'}
                       </span>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={autoEntering}
-                        onClick={() => handleAutoDataEntry(selectedRx)}
-                        className="rounded-lg bg-[#23584f] px-3.5 py-1.5 text-xs font-semibold text-[#fafbf9] hover:bg-[#1b453e] disabled:opacity-60"
-                      >
-                        {autoEntering ? 'Auto Entering...' : 'Auto Data Entry'}
+                    <div className="flex flex-wrap gap-1.5">
+                      <button type="button" disabled={!!busyAction} onClick={() => handleAutoDataEntry(selectedRx)} className="rounded-md bg-[#23584f] px-3 py-1.5 text-xs font-semibold text-[#fafbf9] hover:bg-[#1b453e] disabled:opacity-60">
+                        {busyAction === 'entry' ? 'Auto Entering...' : 'Auto Data Entry'}
                       </button>
-                      {WORKFLOW_STAGES.indexOf(selectedRx.stage) < WORKFLOW_STAGES.length - 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleMoveToStage(selectedRx, WORKFLOW_STAGES[WORKFLOW_STAGES.indexOf(selectedRx.stage) + 1])}
-                          className="rounded-lg bg-[#1e2d29] px-3.5 py-1.5 text-xs font-semibold text-[#fafbf9] hover:bg-[#15201d]"
-                        >
-                          Advance -&gt; {WORKFLOW_STAGES[WORKFLOW_STAGES.indexOf(selectedRx.stage) + 1]}
+                      <button type="button" disabled={!!busyAction} onClick={() => handleAutoDataVerification(selectedRx)} className="rounded-md border border-[#23584f] bg-[#e6f0ec] px-3 py-1.5 text-xs font-semibold text-[#1e4e46] hover:bg-[#d5e6df] disabled:opacity-60">
+                        Auto Data Verification
+                      </button>
+                      <button type="button" disabled={!!busyAction} onClick={() => handleAutoClinicalVerification(selectedRx)} className="rounded-md border border-[#23584f] bg-[#e6f0ec] px-3 py-1.5 text-xs font-semibold text-[#1e4e46] hover:bg-[#d5e6df] disabled:opacity-60">
+                        Auto Clinical Verification
+                      </button>
+
+                      {selectedRx.stage === 'Data Entry' && nextStage && (
+                        <button type="button" onClick={() => moveStage(selectedRx, nextStage, 'Submitted Data Entry')} className="rounded-md bg-[#1e2d29] px-3.5 py-1.5 text-xs font-semibold text-[#fafbf9]">
+                          Submit -&gt; {nextStage}
+                        </button>
+                      )}
+                      {selectedRx.stage === 'Filling' && nextStage && (
+                        <button type="button" onClick={() => moveStage(selectedRx, nextStage, 'Confirmed Filling')} className="rounded-md bg-[#1e2d29] px-3.5 py-1.5 text-xs font-semibold text-[#fafbf9]">
+                          Confirm -&gt; {nextStage}
+                        </button>
+                      )}
+                      {isReviewStage && nextStage && (
+                        <>
+                          <button type="button" onClick={() => moveStage(selectedRx, nextStage, `Accepted ${selectedRx.stage}`)} className="rounded-md bg-[#23584f] px-3.5 py-1.5 text-xs font-semibold text-[#fafbf9]">
+                            Accept -&gt; {nextStage}
+                          </button>
+                          <button type="button" onClick={() => setShowDeclineBox((v) => !v)} className="rounded-md bg-[#9f3f36] px-3.5 py-1.5 text-xs font-semibold text-[#fafbf9]">
+                            Decline
+                          </button>
+                        </>
+                      )}
+                      {!isReviewStage && selectedRx.stage !== 'Data Entry' && selectedRx.stage !== 'Filling' && nextStage && (
+                        <button type="button" onClick={() => moveStage(selectedRx, nextStage, `Moved to ${nextStage}`)} className="rounded-md bg-[#1e2d29] px-3.5 py-1.5 text-xs font-semibold text-[#fafbf9]">
+                          Advance -&gt; {nextStage}
                         </button>
                       )}
                     </div>
                   </div>
+
+                  {showDeclineBox && isReviewStage && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#e2b4ae] bg-[#faecea] p-3">
+                      <input
+                        value={declineNote}
+                        onChange={(e) => setDeclineNote(e.target.value)}
+                        placeholder={`Write decline reason for ${selectedRx.stage} (returned to previous stage)...`}
+                        className="min-w-[260px] flex-1 rounded-md border border-[#cfa19b] bg-white px-3 py-1.5 text-xs text-[#182422]"
+                      />
+                      <button type="button" onClick={() => handleDeclineToPrevious(selectedRx)} className="rounded-md bg-[#9f3f36] px-3.5 py-1.5 text-xs font-semibold text-white">
+                        Confirm Decline &amp; Return
+                      </button>
+                    </div>
+                  )}
 
                   <SectionCard
                     step="01"
@@ -595,7 +729,7 @@ export const App: React.FC = () => {
                   <SectionCard
                     step="03"
                     title="Medication & SIG"
-                    meta="DIN auto-fetches & populates with Auto Data Entry"
+                    meta="DIN auto-fetches only if present; SIG shorthand auto-translates to directions"
                     values={selectedRx.fields}
                     errors={fieldErrors}
                     onChange={(k, v) => updateField(selectedRx.id, k, v)}
@@ -604,7 +738,7 @@ export const App: React.FC = () => {
                       { key: 'drugName', label: 'Medication Name', type: 'text' },
                       { key: 'strength', label: 'Strength', type: 'text' },
                       { key: 'dosageForm', label: 'Dosage Form', type: 'text' },
-                      { key: 'sigShorthand', label: 'SIG Shorthand', type: 'text' },
+                      { key: 'sigShorthand', label: 'SIG Shorthand', type: 'text', hint: 'bid / tid / qid / prn' },
                       { key: 'sigTranslated', label: 'Translated Directions', type: 'text', span: 'xl:col-span-2' },
                     ]}
                   />
@@ -629,34 +763,25 @@ export const App: React.FC = () => {
                     ]}
                   />
 
-                  <div className="w-full rounded-xl border border-[#cfd9d4] bg-[#fafbf9] p-4 space-y-2">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#23584f]">Clinical Verification (Patient DB)</h3>
+                  <div className="w-full rounded-lg border border-[#cfd9d4] bg-[#fafbf9] p-3.5 space-y-1.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#23584f]">Clinical Verification (Patient DB Agent)</h3>
                     {selectedRx.alerts.length === 0 ? (
-                      <p className="text-xs text-[#5c6d67]">Click Auto Data Entry or enter medication details to check DDIs, allergies, and dosing.</p>
+                      <p className="text-xs text-[#5c6d67]">Run Auto Clinical Verification or Auto Data Entry to inspect DDI, allergy, and dose checks.</p>
                     ) : (
                       selectedRx.alerts.map((a, i) => (
-                        <div
-                          key={`${a.title}-${i}`}
-                          className={`rounded-lg border px-3 py-2 text-xs ${
-                            a.severity === 'High'
-                              ? 'border-[#e2b4ae] bg-[#faecea] text-[#7d2e27]'
-                              : a.severity === 'Moderate'
-                              ? 'border-[#e0cfa6] bg-[#f7f1df] text-[#6d511c]'
-                              : 'border-[#c5ddd4] bg-[#e9f2ee] text-[#1e4e46]'
-                          }`}
-                        >
+                        <div key={`${a.title}-${i}`} className={`rounded border px-3 py-2 text-xs ${a.severity === 'High' ? 'border-[#e2b4ae] bg-[#faecea] text-[#7d2e27]' : a.severity === 'Moderate' ? 'border-[#e0cfa6] bg-[#f7f1df] text-[#6d511c]' : 'border-[#c5ddd4] bg-[#e9f2ee] text-[#1e4e46]'}`}>
                           <strong>[{a.severity} · {a.category}] {a.title}:</strong> {a.detail}
                         </div>
                       ))
                     )}
                   </div>
 
-                  <div className="w-full rounded-xl border border-[#cfd9d4] bg-[#fafbf9] p-4">
-                    <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-[#23584f]">Action Accountability Trail</h3>
+                  <div className="w-full rounded-lg border border-[#cfd9d4] bg-[#fafbf9] p-3.5">
+                    <h3 className="mb-1.5 text-xs font-bold uppercase tracking-wider text-[#23584f]">Action Accountability Trail</h3>
                     <ul className="space-y-1 text-xs">
                       {selectedRx.history.map((h) => (
                         <li key={h.id} className="flex flex-wrap justify-between gap-2 rounded bg-[#f2f5f3] px-3 py-1.5">
-                          <span><strong>{h.stage}:</strong> {h.note}</span>
+                          <span><strong>{h.stage} · {h.action}:</strong> {h.note}</span>
                           <span className="text-[#23584f]">{h.actor} ({h.role}) · {h.at}</span>
                         </li>
                       ))}
@@ -669,28 +794,28 @@ export const App: React.FC = () => {
         )}
 
         {activeTab === 'pickup' && (
-          <div className="w-full rounded-xl border border-[#cfd9d4] bg-[#fafbf9] p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="w-full rounded-lg border border-[#cfd9d4] bg-[#fafbf9] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold">Pickup Desk</h2>
-              <select value={pickupRecipient} onChange={(e) => setPickupRecipient(e.target.value)} className="rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-1.5 text-xs">
+              <select value={pickupRecipient} onChange={(e) => setPickupRecipient(e.target.value)} className="rounded border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-1.5 text-xs">
                 <option>Patient (In-Person)</option>
                 <option>Authorized Caregiver / Family</option>
                 <option>Courier / Delivery</option>
               </select>
             </div>
             {pickupQueue.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-[#c6d1cb] p-8 text-center text-xs text-[#5c6d67]">No prescriptions at Pickup yet.</p>
+              <p className="rounded border border-dashed border-[#c6d1cb] p-6 text-center text-xs text-[#5c6d67]">No prescriptions at Pickup yet.</p>
             ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 {pickupQueue.map((rx) => (
-                  <div key={rx.id} className="rounded-xl border border-[#cfd9d4] bg-[#f3f6f4] p-4 space-y-2">
+                  <div key={rx.id} className="rounded-lg border border-[#cfd9d4] bg-[#f3f6f4] p-3.5 space-y-2">
                     <p className="font-mono text-xs font-bold text-[#23584f]">{rx.fields.rxNumber || rx.groundTruth.rxNumber}</p>
                     <p className="text-sm font-bold">{rx.fields.patientName || rx.groundTruth.patientName}</p>
                     <p className="text-xs text-[#5c6d67]">{rx.fields.drugName || rx.groundTruth.drugName} {rx.fields.strength || rx.groundTruth.strength}</p>
                     {rx.pickedUpBy ? (
                       <p className="rounded bg-[#d8eae4] px-2.5 py-1.5 text-xs font-semibold text-[#1e4e46]">Released to {rx.pickupRecipient} by {rx.pickedUpBy}</p>
                     ) : (
-                      <button type="button" onClick={() => handleCompletePickup(rx)} className="w-full rounded-lg bg-[#23584f] py-2 text-xs font-semibold text-[#fafbf9]">Complete Pickup</button>
+                      <button type="button" onClick={() => handleCompletePickup(rx)} className="w-full rounded bg-[#23584f] py-2 text-xs font-semibold text-[#fafbf9]">Complete Pickup</button>
                     )}
                   </div>
                 ))}
@@ -700,26 +825,26 @@ export const App: React.FC = () => {
         )}
 
         {activeTab === 'kpi' && (
-          <div className="grid w-full grid-cols-1 gap-4 sm:grid-cols-4">
-            <div className="rounded-xl border border-[#cfd9d4] bg-[#fafbf9] p-5"><p className="text-xs font-bold text-[#5c6d67]">Total Rx</p><p className="mt-1 text-3xl font-bold">{rxList.length}</p></div>
-            <div className="rounded-xl border border-[#cfd9d4] bg-[#fafbf9] p-5"><p className="text-xs font-bold text-[#5c6d67]">High Flags</p><p className="mt-1 text-3xl font-bold text-[#a33b30]">{rxList.filter((r) => r.alerts.some((a) => a.severity === 'High')).length}</p></div>
-            <div className="rounded-xl border border-[#cfd9d4] bg-[#fafbf9] p-5"><p className="text-xs font-bold text-[#5c6d67]">Pickup Queue</p><p className="mt-1 text-3xl font-bold text-[#23584f]">{pickupQueue.length}</p></div>
-            <div className="rounded-xl border border-[#cfd9d4] bg-[#fafbf9] p-5"><p className="text-xs font-bold text-[#5c6d67]">Audit Events</p><p className="mt-1 text-3xl font-bold">{auditLog.length}</p></div>
+          <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-4">
+            <div className="rounded-lg border border-[#cfd9d4] bg-[#fafbf9] p-4"><p className="text-xs font-bold text-[#5c6d67]">Total Rx</p><p className="mt-1 text-3xl font-bold">{rxList.length}</p></div>
+            <div className="rounded-lg border border-[#cfd9d4] bg-[#fafbf9] p-4"><p className="text-xs font-bold text-[#5c6d67]">High Flags</p><p className="mt-1 text-3xl font-bold text-[#a33b30]">{rxList.filter((r) => r.alerts.some((a) => a.severity === 'High')).length}</p></div>
+            <div className="rounded-lg border border-[#cfd9d4] bg-[#fafbf9] p-4"><p className="text-xs font-bold text-[#5c6d67]">Pickup Queue</p><p className="mt-1 text-3xl font-bold text-[#23584f]">{pickupQueue.length}</p></div>
+            <div className="rounded-lg border border-[#cfd9d4] bg-[#fafbf9] p-4"><p className="text-xs font-bold text-[#5c6d67]">Audit Events</p><p className="mt-1 text-3xl font-bold">{auditLog.length}</p></div>
           </div>
         )}
 
         {activeTab === 'audit' && (
-          <div className="w-full overflow-hidden rounded-xl border border-[#cfd9d4] bg-[#fafbf9]">
+          <div className="w-full overflow-hidden rounded-lg border border-[#cfd9d4] bg-[#fafbf9]">
             <table className="min-w-full divide-y divide-[#e2e8e4] text-left text-xs">
               <thead className="bg-[#edf2ef] font-bold uppercase text-[#5c6d67]">
-                <tr><th className="px-4 py-3">Time</th><th className="px-4 py-3">Rx #</th><th className="px-4 py-3">Stage</th><th className="px-4 py-3">Action</th><th className="px-4 py-3">By</th><th className="px-4 py-3">Role</th></tr>
+                <tr><th className="px-3.5 py-2.5">Time</th><th className="px-3.5 py-2.5">Rx #</th><th className="px-3.5 py-2.5">Stage</th><th className="px-3.5 py-2.5">Action</th><th className="px-3.5 py-2.5">By</th><th className="px-3.5 py-2.5">Role</th></tr>
               </thead>
               <tbody className="divide-y divide-[#edf2ef]">
                 {auditLog.length === 0 ? (
-                  <tr><td colSpan={6} className="px-4 py-8 text-center text-[#5c6d67]">No audit events yet.</td></tr>
+                  <tr><td colSpan={6} className="px-3.5 py-6 text-center text-[#5c6d67]">No audit events yet.</td></tr>
                 ) : (
                   auditLog.map((e) => (
-                    <tr key={e.id}><td className="px-4 py-2.5 text-[#5c6d67]">{e.timestamp}</td><td className="px-4 py-2.5 font-mono font-bold">{e.rxNumber}</td><td className="px-4 py-2.5">{e.stage}</td><td className="px-4 py-2.5">{e.action} - {e.details}</td><td className="px-4 py-2.5 font-semibold text-[#1e4e46]">{e.performedBy}</td><td className="px-4 py-2.5">{e.role}</td></tr>
+                    <tr key={e.id}><td className="px-3.5 py-2 text-[#5c6d67]">{e.timestamp}</td><td className="px-3.5 py-2 font-mono font-bold">{e.rxNumber}</td><td className="px-3.5 py-2">{e.stage}</td><td className="px-3.5 py-2">{e.action} - {e.details}</td><td className="px-3.5 py-2 font-semibold text-[#1e4e46]">{e.performedBy}</td><td className="px-3.5 py-2">{e.role}</td></tr>
                   ))
                 )}
               </tbody>
@@ -728,42 +853,42 @@ export const App: React.FC = () => {
         )}
 
         {activeTab === 'users' && isAdmin && (
-          <div className="grid w-full grid-cols-1 gap-5 xl:grid-cols-3">
-            <div className="space-y-4">
-              <form onSubmit={handleCreateUser} className="rounded-xl border border-[#cfd9d4] bg-[#fafbf9] p-4 space-y-2.5">
+          <div className="grid w-full grid-cols-1 gap-4 xl:grid-cols-3">
+            <div className="space-y-3">
+              <form onSubmit={handleCreateUser} className="rounded-lg border border-[#cfd9d4] bg-[#fafbf9] p-3.5 space-y-2">
                 <h2 className="text-sm font-bold">Create Staff Account</h2>
-                <input required placeholder="Full Real Name" value={userForm.fullName} onChange={(e) => setUserForm({ ...userForm, fullName: e.target.value })} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-2 text-xs" />
-                <input required placeholder="Username" value={userForm.username} onChange={(e) => setUserForm({ ...userForm, username: e.target.value })} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-2 text-xs" />
+                <input required placeholder="Full Real Name" value={userForm.fullName} onChange={(e) => setUserForm({ ...userForm, fullName: e.target.value })} className="w-full rounded border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-1.5 text-xs" />
+                <input required placeholder="Username" value={userForm.username} onChange={(e) => setUserForm({ ...userForm, username: e.target.value })} className="w-full rounded border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-1.5 text-xs" />
                 <div className="grid grid-cols-2 gap-2">
-                  <input placeholder="Password" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} className="rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-2 text-xs" />
-                  <input placeholder="PIN" maxLength={4} value={userForm.pin} onChange={(e) => setUserForm({ ...userForm, pin: e.target.value })} className="rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-2 font-mono text-xs" />
+                  <input placeholder="Password" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} className="rounded border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-1.5 text-xs" />
+                  <input placeholder="PIN" maxLength={4} value={userForm.pin} onChange={(e) => setUserForm({ ...userForm, pin: e.target.value })} className="rounded border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-1.5 font-mono text-xs" />
                 </div>
-                <select value={userForm.role} onChange={(e) => setUserForm({ ...userForm, role: e.target.value as UserRole })} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-2 text-xs">
+                <select value={userForm.role} onChange={(e) => setUserForm({ ...userForm, role: e.target.value as UserRole })} className="w-full rounded border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-1.5 text-xs">
                   {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
                 </select>
-                <input placeholder="License # (optional)" value={userForm.licenseNumber} onChange={(e) => setUserForm({ ...userForm, licenseNumber: e.target.value })} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-2 text-xs" />
-                <button type="submit" className="w-full rounded-lg bg-[#23584f] py-2 text-xs font-semibold text-[#fafbf9]">Create User</button>
+                <input placeholder="License # (optional)" value={userForm.licenseNumber} onChange={(e) => setUserForm({ ...userForm, licenseNumber: e.target.value })} className="w-full rounded border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-1.5 text-xs" />
+                <button type="submit" className="w-full rounded bg-[#23584f] py-2 text-xs font-semibold text-[#fafbf9]">Create User</button>
               </form>
 
-              <form onSubmit={handleResetPassword} className="rounded-xl border border-[#cfd9d4] bg-[#fafbf9] p-4 space-y-2.5">
+              <form onSubmit={handleResetPassword} className="rounded-lg border border-[#cfd9d4] bg-[#fafbf9] p-3.5 space-y-2">
                 <h2 className="text-sm font-bold">Reset Password (Owner / Manager)</h2>
-                <select value={resetTargetId} onChange={(e) => setResetTargetId(e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-2 text-xs">
+                <select value={resetTargetId} onChange={(e) => setResetTargetId(e.target.value)} className="w-full rounded border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-1.5 text-xs">
                   <option value="">Select staff...</option>
                   {users.map((u) => <option key={u.id} value={u.id}>{u.fullName} ({u.role})</option>)}
                 </select>
-                <input value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-2 text-xs" />
-                <button type="submit" className="w-full rounded-lg bg-[#1e2d29] py-2 text-xs font-semibold text-[#fafbf9]">Update Password</button>
+                <input value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} className="w-full rounded border border-[#c6d1cb] bg-[#f3f6f4] px-3 py-1.5 text-xs" />
+                <button type="submit" className="w-full rounded bg-[#1e2d29] py-2 text-xs font-semibold text-[#fafbf9]">Update Password</button>
               </form>
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-[#cfd9d4] bg-[#fafbf9] xl:col-span-2">
+            <div className="overflow-hidden rounded-lg border border-[#cfd9d4] bg-[#fafbf9] xl:col-span-2">
               <table className="min-w-full divide-y divide-[#e2e8e4] text-left text-xs">
                 <thead className="bg-[#edf2ef] font-bold uppercase text-[#5c6d67]">
-                  <tr><th className="px-4 py-3">Name</th><th className="px-4 py-3">Username</th><th className="px-4 py-3">Role</th><th className="px-4 py-3">License</th><th className="px-4 py-3">PIN</th></tr>
+                  <tr><th className="px-3.5 py-2.5">Name</th><th className="px-3.5 py-2.5">Username</th><th className="px-3.5 py-2.5">Role</th><th className="px-3.5 py-2.5">License</th><th className="px-3.5 py-2.5">PIN</th></tr>
                 </thead>
                 <tbody className="divide-y divide-[#edf2ef]">
                   {users.map((u) => (
-                    <tr key={u.id}><td className="px-4 py-2.5 font-bold">{u.fullName}</td><td className="px-4 py-2.5 font-mono">{u.username}</td><td className="px-4 py-2.5 font-semibold text-[#1e4e46]">{u.role}</td><td className="px-4 py-2.5 text-[#5c6d67]">{u.licenseNumber ?? '—'}</td><td className="px-4 py-2.5 font-mono">{u.pin}</td></tr>
+                    <tr key={u.id}><td className="px-3.5 py-2 font-bold">{u.fullName}</td><td className="px-3.5 py-2 font-mono">{u.username}</td><td className="px-3.5 py-2 font-semibold text-[#1e4e46]">{u.role}</td><td className="px-3.5 py-2 text-[#5c6d67]">{u.licenseNumber ?? '—'}</td><td className="px-3.5 py-2 font-mono">{u.pin}</td></tr>
                   ))}
                 </tbody>
               </table>

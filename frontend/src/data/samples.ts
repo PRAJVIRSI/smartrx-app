@@ -10,53 +10,39 @@ export const DEFAULT_USERS: StaffUser[] = [
   { id: 'u-6', username: 'intern', password: 'password123', pin: '6666', fullName: 'Liam O’Connor', role: 'Pharmacy Intern', licenseNumber: 'OCP-I-3310', active: true },
 ];
 
-export interface DinLookupResult {
-  din: string;
-  drugName: string;
-  strength: string;
-  dosageForm: string;
-  source: 'Health Canada DPD' | 'Local Canadian Reference';
-}
-
-const LOCAL_DIN_MAP: Record<string, Omit<DinLookupResult, 'din' | 'source'>> = {
-  '02230711': { drugName: 'Atorvastatin', strength: '20 mg', dosageForm: 'Oral Tablet' },
-  '00628123': { drugName: 'Amoxicillin', strength: '500 mg', dosageForm: 'Oral Capsule' },
-  '02418910': { drugName: 'Metformin ER', strength: '1000 mg', dosageForm: 'Extended-Release Tablet' },
-  '02247395': { drugName: 'Ramipril', strength: '5 mg', dosageForm: 'Oral Capsule' },
-  '02241628': { drugName: 'Pantoprazole', strength: '40 mg', dosageForm: 'Delayed-Release Tablet' },
+const LOCAL_KNOWN_DINS: Record<string, string[]> = {
+  atorvastatin: ['02230711'],
+  amoxicillin: ['00628123'],
+  'metformin er': ['02418910'],
+  metformin: ['02418910'],
+  ramipril: ['02247395'],
+  pantoprazole: ['02241628'],
 };
 
-export async function lookupCanadianDin(dinInput: string): Promise<DinLookupResult | null> {
-  const clean = dinInput.replace(/\D/g, '');
-  if (clean.length !== 8) return null;
+/** Fetches DIN only if one exists; never overwrites drugName, strength, or dosageForm. */
+export async function fetchDinOnlyIfExists(drugName: string, currentDin: string): Promise<string> {
+  const cleanCurrent = currentDin.replace(/\D/g, '');
+  if (cleanCurrent.length === 8) return cleanCurrent;
+
+  const key = drugName.trim().toLowerCase();
+  if (!key) return '';
 
   try {
     const res = await fetch(
-      `https://health-products.canada.ca/api/drug/drugproduct/?din=${encodeURIComponent(clean)}`,
-      { signal: AbortSignal.timeout(4500) }
+      `https://health-products.canada.ca/api/drug/drugproduct/?brandname=${encodeURIComponent(key)}`,
+      { signal: AbortSignal.timeout(3500) }
     );
     if (res.ok) {
-      const data = (await res.json()) as Array<{
-        brand_name?: string;
-        descriptor?: string;
-      }>;
-      if (Array.isArray(data) && data.length > 0 && data[0].brand_name) {
-        return {
-          din: clean,
-          drugName: data[0].brand_name,
-          strength: data[0].descriptor || 'See DPD',
-          dosageForm: 'DPD Verified',
-          source: 'Health Canada DPD',
-        };
-      }
+      const rows = (await res.json()) as Array<{ drug_identification_number?: string }>;
+      const din = rows?.[0]?.drug_identification_number?.replace(/\D/g, '') ?? '';
+      if (din.length === 8) return din;
     }
   } catch {
-    // Fallback to local Canadian reference if offline or blocked by CORS
+    // Offline/CORS fallback
   }
 
-  const local = LOCAL_DIN_MAP[clean];
-  if (!local) return null;
-  return { din: clean, ...local, source: 'Local Canadian Reference' };
+  const localMatch = Object.entries(LOCAL_KNOWN_DINS).find(([k]) => key.includes(k));
+  return localMatch?.[1]?.[0] ?? '';
 }
 
 export function renderPrescriptionImageDataUrl(f: RxFields): string {
@@ -84,7 +70,7 @@ export function renderPrescriptionImageDataUrl(f: RxFields): string {
     `PATIENT: ${f.patientName}  |  DOB: ${f.dob}`,
     `PRESCRIBER: ${f.prescriberName}  |  CPSO: ${f.cpsoLicense}`,
     `PHONE / FAX: ${f.phone}  |  Fax: ${f.fax}`,
-    `MEDICATION: ${f.drugName} ${f.strength} (${f.dosageForm}) - DIN ${f.din}`,
+    `MEDICATION: ${f.drugName} ${f.strength} (${f.dosageForm}) - DIN ${f.din || 'PENDING'}`,
     `SIG: ${f.sigShorthand}  ->  ${f.sigTranslated}`,
     `QTY / REFILLS: Prescribed ${f.prescribedQty}  |  Refills ${f.refills}  |  Tx ${f.txQty}  |  Total ${f.totalQty}`,
     `SUPPLY / INTERVAL: ${f.daysSupply} days  |  Every ${f.intervalDays} days`,
@@ -175,7 +161,7 @@ export function buildSamplePrescriptions(): RxRecord[] {
         action: 'Image Queued',
         actor: 'e-Rx Gateway',
         role: 'System',
-        note: 'Image loaded; entry fields start blank until Auto Data Entry or manual entry.',
+        note: 'Image loaded; fields blank until Auto Data Entry or manual entry.',
       },
     ],
   }));
