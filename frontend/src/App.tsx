@@ -742,30 +742,7 @@ const App: React.FC = () => {
 
       <main className="w-full max-w-none flex-1 space-y-2.5 px-2.5 py-2.5">
 
-      <div className="w-full px-4 py-2 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center gap-2 text-xs">
-        <span className="font-semibold text-slate-600">Demo Images (on-demand):</span>
-        {(['Demo1', 'Demo2', 'Demo3'] as const).map((d, i) => (
-          <button
-            key={d}
-            type="button"
-            onClick={() =>
-              setPromiseModal({
-                open: true,
-                mode: d,
-                modeType: 'shorthand',
-                manualDateTime: new Date(Date.now() + 30 * 60000).toISOString().slice(0, 16),
-              })
-            }
-            className="px-2.5 py-1 rounded-md bg-white border border-slate-300 hover:border-emerald-600 hover:text-emerald-700 font-medium cursor-pointer"
-          >
-            Load Demo Prescription {i + 1}
-          </button>
-        ))}
-      </div>
-
-        
-
-        {activeTab === 'home' && (
+      {activeTab === 'home' && (
           <HomeDashboard
             rxList={rxList}
             auditCount={auditLog.length}
