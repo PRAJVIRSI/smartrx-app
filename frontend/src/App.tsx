@@ -20,6 +20,8 @@ import {
   type UserRole,
   type WorkflowStage,
 } from './types/smartrx';
+import { HomeDashboard } from './components/HomeDashboard';
+import { parsePromiseTime } from './utils/promiseTime';
 
 const ROLES: UserRole[] = [
   'Pharmacy Owner',
@@ -643,11 +645,7 @@ export const App: React.FC = () => {
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <input ref={uploadRef} type="file" accept="image/*" onChange={(e) =>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                <label className="font-semibold text-slate-700">Promise Time (e.g. W15, W30, 5m, 1h, 1d):</label>
-                <input value={promiseTimeInput} onChange={(e) => setPromiseTimeInput(e.target.value)} className="w-24 rounded border border-slate-300 px-2 py-1 font-mono uppercase" />
-                <span className="text-emerald-700 font-medium">Due: {parsePromiseTime(promiseTimeInput).label}</span>
-              </div> handleFileIntake(e, 'Upload')} className="hidden" />
+              handleFileIntake(e, 'Upload')} className="hidden" />
           <input ref={scanRef} type="file" accept="image/*" capture="environment" onChange={(e) => handleFileIntake(e, 'Scan')} className="hidden" />
           <button type="button" onClick={() => uploadRef.current?.click()} className="whitespace-nowrap rounded border border-[#3a524d] bg-[#243532] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2f4541]">Upload Rx</button>
           <button type="button" onClick={() => scanRef.current?.click()} className={GREEN_BTN}>Scan Rx</button>
@@ -1029,5 +1027,6 @@ export const App: React.FC = () => {
 };
 
 export default App;
+
 
 
