@@ -12,6 +12,7 @@ import {
 } from './data/samples';
 import { translateSigShorthand } from './utils/sig';
 import { evaluateTherapeuticAppropriateness } from './utils/clinicalEngine';
+import { buildCounsellingTemplate } from './utils/counsellingTemplate';
 import { verifyFieldsAgainstImage } from './utils/imageVerification';
 import { addTwoYearsIso, computeTotalQty, emptyFields, validateRxFields } from './utils/validation';
 import {
@@ -1112,35 +1113,48 @@ const AppInner: React.FC = () => {
 
                       {current && cfg.stage === 'Counselling' && (
                         <div className="space-y-3 rounded-xl border border-[#cfd9d4] bg-white p-4 text-xs">
-                          <div className="flex items-center justify-between border-b border-[#e3eae6] pb-2">
-                            <p className="font-bold text-[#182422]">Counselling Template (Short Notes)</p>
-                            <span className="rounded bg-[#e6f3ee] px-2 py-0.5 font-mono font-bold text-[#1f6b5b]">
-                              {getRecordTx(current)}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {[
-                              'Indication & directions reviewed',
-                              'Adherence & missed-dose plan explained',
-                              'Common side effects & red flags reviewed',
-                              'Storage & refill process confirmed',
-                            ].map((snippet) => (
-                              <button
-                                key={snippet}
-                                type="button"
-                                onClick={() =>
-                                  setCounsellingNotesById((p) => {
-                                    const prev = p[current.id] || { status: 'Accepted' as const, notes: '' };
-                                    const nextNotes = prev.notes ? `${prev.notes}; ${snippet}` : snippet;
-                                    return { ...p, [current.id]: { status: 'Accepted', notes: nextNotes } };
-                                  })
-                                }
-                                className="rounded-full border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1 text-[11px] text-[#182422] hover:bg-[#e6f3ee]"
-                              >
-                                + {snippet}
-                              </button>
-                            ))}
-                          </div>
+                          {(() => {
+  const tpl = buildCounsellingTemplate(current, rxList);
+  const appendNote = (line: string) =>
+    setCounsellingNotesById((p) => {
+      const prev = p[current.id] || { status: 'Accepted' as const, notes: '' };
+      const next = prev.notes ? (prev.notes.includes(line) ? prev.notes : `${prev.notes}; ${line}`) : line;
+      return { ...p, [current.id]: { status: prev.status || 'Accepted', notes: next } };
+    });
+  return (
+    <>
+      <div className="flex items-start justify-between gap-2 border-b border-[#e3eae6] pb-2">
+        <div>
+          <p className="font-bold text-[#182422]">Counselling Template (Rx + Profile)</p>
+          <p className="text-[11px] text-[#5c6d67]">{tpl.patientSummary}</p>
+          <p className="text-[11px] text-[#5c6d67]">Prior Meds: {tpl.priorMedSummary}</p>
+        </div>
+        <span className="shrink-0 rounded bg-[#e6f3ee] px-2 py-0.5 font-mono font-bold text-[#1f6b5b]">
+          {getRecordTx(current)}
+        </span>
+      </div>
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {tpl.prompts.map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            onClick={() => appendNote(item.note)}
+            className="rounded-full border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1 text-[11px] font-medium text-[#182422] hover:bg-[#e6f3ee]"
+          >
+            + {item.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => appendNote(tpl.prompts.map((p) => p.note).join('; '))}
+          className="rounded-full border border-[#1f6b5b] bg-[#e6f3ee] px-2.5 py-1 text-[11px] font-semibold text-[#1f6b5b] hover:bg-[#d4ebe2]"
+        >
+          Insert All Notes
+        </button>
+      </div>
+    </>
+  );
+})()}
                           <div className="flex flex-wrap gap-2">
                             <button
                               type="button"
