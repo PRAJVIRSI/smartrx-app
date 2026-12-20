@@ -1,0 +1,1 @@
+# SmartRx QA API test suite

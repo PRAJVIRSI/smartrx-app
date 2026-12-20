@@ -1,0 +1,1 @@
+"""SmartRx FastAPI application package."""

@@ -1,0 +1,11 @@
+{
+  "rx_number": "RX-V2-10001",
+  "patient_name": "Eleanor Vance",
+  "prescriber_name": "Dr. Aris Thorne",
+  "medication_name": "Atorvastatin 20mg",
+  "dosage": "1 tablet PO daily",
+  "quantity": 30,
+  "ndc_code": "00071-0155-23",
+  "is_urgent": false,
+  "counseling_required": true
+}
