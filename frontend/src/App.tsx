@@ -1,5 +1,6 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { buildDemoRxDataUrl, lookupHealthCanadaDpdByName, translateOntarioSig } from './utils/ontarioRx';
+import { ApprovedDataCard, FillingQueueView, MedicationPhotoCard, PickupQueueView, type ApprovedRxSummary } from './components/StageWorkflowViews';
 import { DataEntryForm, addTwoYearsDateInput } from './components/DataEntryForm';
 import { IntakeSplitView, type IntakePatientFields, type IntakeRecordItem } from './components/IntakeSplitView';
 import {
@@ -146,6 +147,8 @@ const AppInner: React.FC = () => {
   >({});
   const [dpdLoadingId, setDpdLoadingId] = useState<string | null>(null);
   const [dpdStatusById, setDpdStatusById] = useState<Record<string, string>>({});
+  const [declineNote, setDeclineNote] = useState<string>('');
+  const [clinicalAlertsByRx, setClinicalAlertsByRx] = useState<Record<string, ReturnType<typeof runClinicalEngine>>>({});
   const [verificationByRx, setVerificationByRx] = useState<
     Record<string, ReturnType<typeof verifyFieldsAgainstImage>>
   >({});
@@ -907,6 +910,107 @@ const AppInner: React.FC = () => {
               }
             };
 
+            
+            const toApprovedSummary = (rx: RxRecord): ApprovedRxSummary => {
+              const rf = extractRecordFields(rx);
+              const sigStr = String(rf.sigShort || rf.sig || '');
+              const pQty = Number(rf.prescribedQty ?? rf.quantity ?? 0) || 0;
+              return {
+                id: rx.id,
+                txNumber: getRecordTx(rx),
+                patientName: String(rf.patientName || ''),
+                dob: String(rf.dob || ''),
+                healthCard: String(rf.healthCard || ''),
+                drugName: String(rf.drugName || ''),
+                din: String(rf.din || ''),
+                sigShort: sigStr,
+                sigTranslated: translateOntarioSig(sigStr).translated || String(rf.sigTranslated || ''),
+                prescribedQty: pQty,
+                refills: Number(rf.refills ?? 0) || 0,
+                dispenseQty: Number(rf.dispenseQty ?? pQty) || 0,
+                daysSupply: Number(rf.daysSupply ?? 30) || 30,
+                interval: String(rf.interval || ''),
+                prescriberName: String(rf.prescriberName || ''),
+                licenseNumber: String(rf.licenseNumber || ''),
+                serviceDate: String(rf.serviceDate || ''),
+                writtenDate: String(rf.writtenDate || ''),
+                expiryDate: String(rf.expiryDate || ''),
+              };
+            };
+
+            const declineToPrevStage = (rx: RxRecord) => {
+              const idx = WORKFLOW_STAGES.indexOf(rx.stage);
+              const prevStage = idx > 0 ? WORKFLOW_STAGES[idx - 1] : 'Intake';
+              const prevTabMap: Record<WorkflowStage, NavTab> = {
+                Intake: 'intake',
+                'Data Entry': 'data_entry',
+                'Data Verification': 'data_verification',
+                'Clinical Verification': 'clinical_verification',
+                Adjudication: 'adjudication',
+                Filling: 'filling',
+                'Product Check': 'product_check',
+                Pickup: 'pickup',
+                Counselling: 'counselling',
+              };
+              const reason = declineNote.trim() || `Declined at ${rx.stage}`;
+              setDeclineNote('');
+              moveStage(rx, prevStage, `Declined (${reason})`);
+              setSelectedId(rx.id);
+              setActiveTab(prevTabMap[prevStage]);
+            };
+
+            if (cfg.stage === 'Filling') {
+              return (
+                <FillingQueueView
+                  items={stageItems.map((item) => {
+                    const rf = extractRecordFields(item);
+                    return {
+                      id: item.id,
+                      txNumber: getRecordTx(item),
+                      drugName: String(rf.drugName || 'Medication'),
+                      patientName: String(rf.patientName || 'Patient'),
+                    };
+                  })}
+                  onConfirmFill={(id) => {
+                    const targetRx = rxList.find((r) => r.id === id);
+                    if (!targetRx) return;
+                    moveStage(targetRx, 'Product Check', 'Fill Confirmed');
+                    setSelectedId(id);
+                    setActiveTab('product_check');
+                  }}
+                />
+              );
+            }
+
+            if (cfg.stage === 'Pickup') {
+              return (
+                <PickupQueueView
+                  items={stageItems.map((item) => {
+                    const rf = extractRecordFields(item);
+                    return {
+                      id: item.id,
+                      txNumber: getRecordTx(item),
+                      drugName: String(rf.drugName || 'Medication'),
+                      patientName: String(rf.patientName || 'Patient'),
+                    };
+                  })}
+                  onPickup={(id) => {
+                    const targetRx = rxList.find((r) => r.id === id);
+                    if (!targetRx) return;
+                    handleCompletePickup(targetRx);
+                    moveStage(targetRx, 'Counselling', 'Picked Up ? Counselling');
+                    setSelectedId(id);
+                    setActiveTab('counselling');
+                  }}
+                />
+              );
+            }
+
+            const isReviewStage =
+              cfg.stage === 'Data Verification' ||
+              cfg.stage === 'Clinical Verification' ||
+              cfg.stage === 'Product Check';
+
             return (
               <section className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#cfd9d4] bg-white p-4">
@@ -941,196 +1045,318 @@ const AppInner: React.FC = () => {
                           </button>
                         ))}
                       </div>
-                      <div className="overflow-hidden rounded-xl border border-[#cfd9d4] bg-white p-3">
-                        {imageSrc ? (
-                          <img
-                            src={imageSrc}
-                            alt="Prescription source"
-                            className="max-h-[680px] w-full rounded-lg bg-[#f8faf9] object-contain"
-                          />
-                        ) : (
-                          <div className="flex h-80 items-center justify-center p-6 text-center text-xs text-[#5c6d67]">
-                            Source Rx image preview unavailable for this record.
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <DataEntryForm
-                      txNumber={getRecordTx(current)}
-                      stageLabel={cfg.title}
-                      showActionButton={
-                        cfg.stage === 'Data Entry' ||
-                        cfg.stage === 'Data Verification' ||
-                        cfg.stage === 'Clinical Verification'
-                      }
-                      actionLabel={
-                        cfg.stage === 'Data Verification'
-                          ? 'Auto Data Verification'
-                          : cfg.stage === 'Clinical Verification'
-                          ? 'Auto Clinical Verification'
-                          : 'Auto Data Entry'
-                      }
-                      fields={{
-                        patientName: String(f.patientName || ''),
-                        dob: String(f.dob || ''),
-                        healthCard: String(f.healthCard || ''),
-                        address: String(f.address || ''),
-                        phone: String(f.phone || ''),
-                        prescriberName: String(f.prescriberName || ''),
-                        licenseNumber: String(f.licenseNumber || ''),
-                        prescriberAddress: String(f.prescriberAddress || ''),
-                        prescriberPhone: String(f.prescriberPhone || ''),
-                        prescriberFax: String(f.prescriberFax || ''),
-                        drugName: String(f.drugName || ''),
-                        din: String(f.din || ''),
-                        sigShort: String(f.sigShort || ''),
-                        prescribedQty,
-                        refills,
-                        dispenseQty: Number(f.dispenseQty) || prescribedQty,
-                        daysSupply: Number(f.daysSupply) || 30,
-                        interval: String(f.interval || ''),
-                        serviceDate: String(f.serviceDate || new Date().toISOString().slice(0, 10)),
-                        writtenDate: String(f.writtenDate || new Date().toISOString().slice(0, 10)),
-                        expiryDate: String(
-                          f.expiryDate ||
-                            addTwoYearsDateInput(String(f.serviceDate || new Date().toISOString().slice(0, 10)))
-                        ),
-                      }}
-                      dpdLoading={dpdLoadingId === current.id}
-                      dpdStatus={dpdStatusById[current.id]}
-                      onChange={(key, value) => updateField(key, value)}
-                      onLookupDpd={handleDpdLookup}
-                      onAutoAction={() => {
-                        if (cfg.stage === 'Data Verification') {
-                          const report = verifyFieldsAgainstImage(current.fields, current.groundTruth);
-                          setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
-                          notify('Auto Data Verification completed', 'success');
-                          return;
-                        }
-                        if (cfg.stage === 'Clinical Verification') {
-                          const alerts = runClinicalEngine(current);
-                          notify(`Auto Clinical Verification completed (${alerts.length} alert(s))`, 'success');
-                          return;
-                        }
-                        const gt = extractRecordFields({ ...current, fields: current.groundTruth } as RxRecord);
-                        const gtRefills = gt.refills !== undefined && gt.refills !== '' ? Number(gt.refills) : refills;
-                        updateField('prescriberName', String(gt.prescriberName || f.prescriberName || 'Dr. M. Chen, MD'));
-                        updateField('licenseNumber', String(gt.licenseNumber || f.licenseNumber || 'CPSO-84921'));
-                        updateField('prescriberAddress', String(gt.prescriberAddress || f.prescriberAddress || '210 Dundas St W, Toronto, ON'));
-                        updateField('prescriberPhone', String(gt.prescriberPhone || f.prescriberPhone || '416-555-0142'));
-                        updateField('prescriberFax', String(gt.prescriberFax || f.prescriberFax || '416-555-0143'));
-                        updateField('prescribedQty', Number(gt.prescribedQty) || prescribedQty || 30);
-                        updateField('refills', Number.isFinite(gtRefills) ? gtRefills : 0);
-                        updateField('dispenseQty', Number(gt.dispenseQty) || prescribedQty || 30);
-                        updateField('daysSupply', Number(gt.daysSupply) || 30);
-                        updateField('interval', String(gt.interval || 'Q12H'));
-                        if (!f.drugName && gt.drugName) updateField('drugName', String(gt.drugName));
-                        if (!f.sigShort) updateField('sigShort', String(gt.sigShort || '1 tab PO BID'));
-                        handleDpdLookup();
-                      }}
-                      onSubmit={() => {
-                        if (cfg.nextStage && cfg.nextTab) {
-                          moveStage(current, cfg.nextStage, `Submitted from ${current.stage}`);
-                          setSelectedId(current.id);
-                          setActiveTab(cfg.nextTab);
-                        }
-                      }}
-                      submitLabel={cfg.nextLabel || 'Submit to Data Verification'}
-                    />
-                    <div className="space-y-4">
-                      {verificationByRx[current.id] && (
-                            <p className="rounded bg-[#f3f6f4] p-2 text-xs text-[#182422]">
-                              Verification: {verificationByRx[current.id].passed ? 'PASSED' : 'MISMATCHES DETECTED'} (
-                              {verificationByRx[current.id].details.length} item(s))
-                            </p>
-                          )}
-
-                          {cfg.stage === 'Pickup' && (
-                            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#f3f6f4] p-3 text-xs">
-                              <input
-                                value={pickupRecipient}
-                                onChange={(e) => setPickupRecipient(e.target.value)}
-                                className="rounded border border-[#c6d1cb] bg-white px-2.5 py-1.5"
-                              />
-                              <button type="button" onClick={() => handleCompletePickup(current)} className={GREEN_BTN}>
-                                Release Pickup
-                              </button>
+                      {current && cfg.stage === 'Product Check' ? (
+                        <MedicationPhotoCard
+                          drugName={String(f.drugName || '')}
+                          din={String(f.din || '')}
+                        />
+                      ) : (
+                        <div className="overflow-hidden rounded-xl border border-[#cfd9d4] bg-white p-3">
+                          {imageSrc ? (
+                            <img
+                              src={imageSrc}
+                              alt="Prescription source"
+                              className="max-h-[680px] w-full rounded-lg bg-[#f8faf9] object-contain"
+                            />
+                          ) : (
+                            <div className="flex h-80 items-center justify-center p-6 text-center text-xs text-[#5c6d67]">
+                              Source Rx image preview unavailable for this record.
                             </div>
                           )}
+                        </div>
+                      )}
+                    </div>
 
-                          {cfg.stage === 'Counselling' ? (
-                            <div className="space-y-3 rounded-xl border border-[#cfd9d4] bg-[#f8faf9] p-3 text-xs">
-                              <p className="font-bold text-[#182422]">Final Stage — Pharmacist Counselling</p>
-                              <div className="flex gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setCounsellingNotesById((p) => ({
-                                      ...p,
-                                      [current.id]: { status: 'Accepted', notes: cState.notes },
-                                    }))
-                                  }
-                                  className={`rounded-lg px-3 py-1.5 font-semibold ${
-                                    cState.status === 'Accepted'
-                                      ? 'bg-[#1f6b5b] text-white'
-                                      : 'border bg-white text-[#182422]'
-                                  }`}
-                                >
-                                  Accept Counselling
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setCounsellingNotesById((p) => ({
-                                      ...p,
-                                      [current.id]: { status: 'Declined', notes: cState.notes },
-                                    }))
-                                  }
-                                  className={`rounded-lg px-3 py-1.5 font-semibold ${
-                                    cState.status === 'Declined'
-                                      ? 'bg-rose-700 text-white'
-                                      : 'border bg-white text-[#182422]'
-                                  }`}
-                                >
-                                  Decline Counselling
-                                </button>
-                              </div>
+                    <div className="space-y-4">
+                      {current && cfg.stage === 'Product Check' && (
+                        <>
+                          <ApprovedDataCard summary={toApprovedSummary(current)} />
+                          <div className="flex flex-wrap items-center justify-end gap-2 rounded-xl border border-[#cfd9d4] bg-white p-3">
+                            <input
+                              value={declineNote}
+                              onChange={(e) => setDeclineNote(e.target.value)}
+                              placeholder="Reason if declining..."
+                              className="rounded border border-[#c6d1cb] px-2.5 py-1.5 text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => declineToPrevStage(current)}
+                              className="rounded-lg bg-[#b91c1c] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#991b1b]"
+                            >
+                              Decline
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                moveStage(current, 'Pickup', 'Product Check Accepted');
+                                setSelectedId(current.id);
+                                setActiveTab('pickup');
+                              }}
+                              className={GREEN_BTN}
+                            >
+                              Accept
+                            </button>
+                          </div>
+                        </>
+                      )}
+
+                      {current && cfg.stage === 'Counselling' && (
+                        <>
+                          <ApprovedDataCard summary={toApprovedSummary(current)} title="Approved Prescription ? Counselling" />
+                          <div className="space-y-3 rounded-xl border border-[#cfd9d4] bg-white p-4 text-xs">
+                            <p className="font-bold text-[#182422]">Final Stage ? Pharmacist Counselling</p>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCounsellingNotesById((p) => ({
+                                    ...p,
+                                    [current.id]: { status: 'Accepted', notes: cState.notes },
+                                  }))
+                                }
+                                className={`rounded-lg px-3 py-1.5 font-semibold ${
+                                  cState.status === 'Accepted'
+                                    ? 'bg-[#1f6b5b] text-white'
+                                    : 'border border-[#cfd9d4] bg-white text-[#182422]'
+                                }`}
+                              >
+                                Accept Counselling
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCounsellingNotesById((p) => ({
+                                    ...p,
+                                    [current.id]: { status: 'Declined', notes: cState.notes },
+                                  }))
+                                }
+                                className={`rounded-lg px-3 py-1.5 font-semibold ${
+                                  cState.status === 'Declined'
+                                    ? 'bg-rose-700 text-white'
+                                    : 'border border-[#cfd9d4] bg-white text-[#182422]'
+                                }`}
+                              >
+                                Decline Counselling
+                              </button>
+                            </div>
+                            {cState.status === 'Accepted' && (
                               <textarea
                                 rows={3}
                                 value={cState.notes}
                                 onChange={(e) =>
                                   setCounsellingNotesById((p) => ({
                                     ...p,
-                                    [current.id]: { status: cState.status, notes: e.target.value },
+                                    [current.id]: { status: 'Accepted', notes: e.target.value },
                                   }))
                                 }
-                                placeholder="Enter counselling notes..."
-                                className="w-full rounded border border-[#c6d1cb] bg-white p-2.5"
+                                placeholder="Enter pharmacist counselling notes..."
+                                className="w-full rounded border border-[#c6d1cb] bg-[#f8faf9] p-2.5"
                               />
+                            )}
+                            <div className="flex justify-end">
                               <button
                                 type="button"
                                 onClick={() => {
                                   const decision: 'Accepted' | 'Declined' =
                                     cState.status === 'Declined' ? 'Declined' : 'Accepted';
-                                  setCounsellingNotesById((p) => ({
-                                    ...p,
-                                    [current.id]: { status: decision, notes: cState.notes },
-                                  }));
+                                  const msg =
+                                    decision === 'Accepted'
+                                      ? `Patient counselled (${getRecordTx(current)})`
+                                      : `Patient declined counselling (${getRecordTx(current)})`;
                                   recordAudit(
                                     getRecordTx(current),
                                     'Counselling',
-                                    `Counselling ${decision}`,
+                                    decision === 'Accepted' ? 'Patient Counselled' : 'Patient Declined Counselling',
                                     cState.notes || 'Completed'
                                   );
-                                  notify(`Counselling ${decision} — workflow complete`, 'success');
+                                  setRxList((prev) => prev.filter((r) => r.id !== current.id));
+                                  setSelectedId(null);
+                                  notify(`${msg} ? removed from Counselling queue`, 'success');
+                                  setActiveTab('home');
                                 }}
                                 className={GREEN_BTN}
                               >
-                                Complete Counselling
+                                Submit Counselling
                               </button>
                             </div>
-                          ) : null}
+                          </div>
+                        </>
+                      )}
+
+                      {current && cfg.stage !== 'Product Check' && cfg.stage !== 'Counselling' && (
+                        <>
+                          <DataEntryForm
+                            txNumber={getRecordTx(current)}
+                            stageLabel={cfg.title}
+                            showActionButton={
+                              cfg.stage === 'Data Entry' ||
+                              cfg.stage === 'Data Verification' ||
+                              cfg.stage === 'Clinical Verification'
+                            }
+                            actionLabel={
+                              cfg.stage === 'Data Verification'
+                                ? 'Auto Data Verification'
+                                : cfg.stage === 'Clinical Verification'
+                                ? 'Auto Clinical Verification'
+                                : 'Auto Data Entry'
+                            }
+                            fields={{
+                              patientName: String(f.patientName || ''),
+                              dob: String(f.dob || ''),
+                              healthCard: String(f.healthCard || ''),
+                              address: String(f.address || ''),
+                              phone: String(f.phone || ''),
+                              prescriberName: String(f.prescriberName || ''),
+                              licenseNumber: String(f.licenseNumber || ''),
+                              prescriberAddress: String(f.prescriberAddress || ''),
+                              prescriberPhone: String(f.prescriberPhone || ''),
+                              prescriberFax: String(f.prescriberFax || ''),
+                              drugName: String(f.drugName || ''),
+                              din: String(f.din || ''),
+                              sigShort: String(f.sigShort || ''),
+                              prescribedQty,
+                              refills,
+                              dispenseQty: Number(f.dispenseQty) || prescribedQty,
+                              daysSupply: Number(f.daysSupply) || 30,
+                              interval: String(f.interval || ''),
+                              serviceDate: String(f.serviceDate || new Date().toISOString().slice(0, 10)),
+                              writtenDate: String(f.writtenDate || new Date().toISOString().slice(0, 10)),
+                              expiryDate: String(
+                                f.expiryDate ||
+                                  addTwoYearsDateInput(String(f.serviceDate || new Date().toISOString().slice(0, 10)))
+                              ),
+                            }}
+                            dpdLoading={dpdLoadingId === current.id}
+                            dpdStatus={dpdStatusById[current.id]}
+                            onChange={(key, value) => updateField(key, value)}
+                            onLookupDpd={handleDpdLookup}
+                            onAutoAction={() => {
+                              if (cfg.stage === 'Data Verification') {
+                                const report = verifyFieldsAgainstImage(current.fields, current.groundTruth);
+                                setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
+                                if (report.passed) {
+                                  notify('Auto Data Verification PASSED ? fields match the Rx image', 'success');
+                                } else {
+                                  notify(
+                                    `Auto Data Verification FAILED ? ${report.details.length} mismatch(es) detected`,
+                                    'error'
+                                  );
+                                }
+                                return;
+                              }
+                              if (cfg.stage === 'Clinical Verification') {
+                                const alerts = runClinicalEngine(current);
+                                setClinicalAlertsByRx((prev) => ({ ...prev, [current.id]: alerts }));
+                                const hasHigh = alerts.some((a) => a.severity === 'High');
+                                notify(
+                                  hasHigh
+                                    ? `Clinical Verification flagged ${alerts.length} alert(s) ? HIGH severity review required`
+                                    : `Auto Clinical Verification completed (${alerts.length} alert(s))`,
+                                  hasHigh ? 'warn' : 'success'
+                                );
+                                return;
+                              }
+                              const gt = extractRecordFields({ ...current, fields: current.groundTruth } as RxRecord);
+                              const gtRefills =
+                                gt.refills !== undefined && gt.refills !== '' ? Number(gt.refills) : refills;
+                              updateField('prescriberName', String(gt.prescriberName || f.prescriberName || 'Dr. M. Chen, MD'));
+                              updateField('licenseNumber', String(gt.licenseNumber || f.licenseNumber || 'CPSO-84921'));
+                              updateField('prescriberAddress', String(gt.prescriberAddress || f.prescriberAddress || '210 Dundas St W, Toronto, ON'));
+                              updateField('prescriberPhone', String(gt.prescriberPhone || f.prescriberPhone || '416-555-0142'));
+                              updateField('prescriberFax', String(gt.prescriberFax || f.prescriberFax || '416-555-0143'));
+                              updateField('prescribedQty', Number(gt.prescribedQty) || prescribedQty || 30);
+                              updateField('refills', Number.isFinite(gtRefills) ? gtRefills : 0);
+                              updateField('dispenseQty', Number(gt.dispenseQty) || prescribedQty || 30);
+                              updateField('daysSupply', Number(gt.daysSupply) || 30);
+                              updateField('interval', String(gt.interval || 'Q12H'));
+                              if (!f.drugName && gt.drugName) updateField('drugName', String(gt.drugName));
+                              if (!f.sigShort) updateField('sigShort', String(gt.sigShort || '1 tab PO BID'));
+                              handleDpdLookup();
+                            }}
+                            onSubmit={() => {
+                              if (cfg.stage === 'Data Verification') {
+                                const report = verifyFieldsAgainstImage(current.fields, current.groundTruth);
+                                setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
+                                if (!report.passed) {
+                                  notify(
+                                    `Cannot Accept: ${report.details.length} mismatch(es) vs Rx image ? fix or Decline`,
+                                    'error'
+                                  );
+                                  return;
+                                }
+                              }
+                              if (cfg.nextStage && cfg.nextTab) {
+                                moveStage(current, cfg.nextStage, isReviewStage ? `Accepted at ${current.stage}` : `Submitted from ${current.stage}`);
+                                setSelectedId(current.id);
+                                setActiveTab(cfg.nextTab);
+                              }
+                            }}
+                            submitLabel={isReviewStage ? 'Accept' : cfg.nextLabel || 'Submit'}
+                          />
+
+                          {isReviewStage && (
+                            <div className="flex flex-wrap items-center justify-end gap-2 rounded-xl border border-[#e3eae6] bg-white p-3">
+                              <input
+                                value={declineNote}
+                                onChange={(e) => setDeclineNote(e.target.value)}
+                                placeholder="Reason if declining..."
+                                className="rounded border border-[#c6d1cb] px-2.5 py-1.5 text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => declineToPrevStage(current)}
+                                className="rounded-lg bg-[#b91c1c] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#991b1b]"
+                              >
+                                Decline
+                              </button>
+                            </div>
+                          )}
+
+                          {verificationByRx[current.id] && (
+                            <div
+                              className={`rounded-xl border p-3 text-xs ${
+                                verificationByRx[current.id].passed
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                                  : 'border-rose-300 bg-rose-50 text-rose-900'
+                              }`}
+                            >
+                              <p className="font-bold">
+                                Data Verification: {verificationByRx[current.id].passed ? 'PASSED' : 'MISMATCHES DETECTED'} (
+                                {verificationByRx[current.id].details.length} item(s))
+                              </p>
+                              {!verificationByRx[current.id].passed && (
+                                <ul className="mt-1.5 list-disc space-y-0.5 pl-4">
+                                  {verificationByRx[current.id].details.slice(0, 10).map((d, i) => (
+                                    <li key={i}>
+                                      <strong>{d.label}:</strong> entered <code>{String(d.entered)}</code> vs image <code>{String(d.expected)}</code>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          )}
+
+                          {clinicalAlertsByRx[current.id] && cfg.stage === 'Clinical Verification' && (
+                            <div className="space-y-1.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                              <p className="font-bold">
+                                Clinical Verification Alerts ({clinicalAlertsByRx[current.id].length})
+                              </p>
+                              {clinicalAlertsByRx[current.id].length === 0 ? (
+                                <p>No clinical conflicts detected ? dose and patient profile appear appropriate.</p>
+                              ) : (
+                                clinicalAlertsByRx[current.id].map((a, i) => (
+                                  <div key={i} className="rounded border border-amber-200 bg-white px-2.5 py-1.5">
+                                    <span className="mr-2 rounded bg-amber-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                                      {a.severity}
+                                    </span>
+                                    <strong>{a.title}:</strong> {a.detail}
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
