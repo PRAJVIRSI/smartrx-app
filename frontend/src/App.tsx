@@ -428,7 +428,7 @@ const AppInner: React.FC = () => {
       sourceLabel: `Demo ${demoNum}`,
       stage: 'Intake' as WorkflowStage,
       isAutoEntered: false,
-      promiseTimeCode: parsePromiseTime(promiseTimeInput).code,
+      promiseTimeCode: '',
       dueAt: parsePromiseTime(promiseTimeInput).dueAtIso,
       patientProfile: { allergies: ['NKDA'], activeMeds: [], renalNote: 'Pending profile check' },
       groundTruth: {
@@ -1613,7 +1613,7 @@ const AppInner: React.FC = () => {
                     sourceImageUrl: captured,
                     sourceLabel: 'Scan: Camera_Scan.jpg',
                     stage: 'Intake' as WorkflowStage,
-                    promiseTimeCode: parsePromiseTime(promiseTimeInput).code,
+                    promiseTimeCode: '',
       dueAt: parsePromiseTime(promiseTimeInput).dueAtIso,
                     alerts: [],
                     history: [],

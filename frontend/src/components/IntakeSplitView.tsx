@@ -90,6 +90,8 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
   onSubmitToDataEntry,
 }) => {
   const [promiseDraft, setPromiseDraft] = useState('');
+  const [promiseDraftById, setPromiseDraftById] = useState<Record<string, string>>({});
+  const [promiseError, setPromiseError] = useState<string>('');
   const [editingPromise, setEditingPromise] = useState(false);
   const current = items.find((r) => r.id === selectedId) ?? items[0] ?? null;
   const existingTx = items.map((r) => r.txNumber);
@@ -211,7 +213,7 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
         }}
         className="cursor-pointer underline decoration-dotted"
       >
-        {current.promiseCode || 'W15'}
+        {current.promiseCode || 'Promise Time Not Set'}
       </button>
       {editingPromise && (
         <span className="ml-2 inline-flex flex-wrap items-center gap-1">
@@ -323,13 +325,84 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
             </div>
 
             <div className="flex justify-end border-t border-[#e3eae6] pt-3">
-              <button
-                type="button"
-                onClick={() => onSubmitToDataEntry(current.id)}
-                className="rounded-lg bg-[#1f6b5b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#185649]"
-              >
-                Submit to Data Entry
-              </button>
+                    <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="text-xs font-bold uppercase tracking-wide text-slate-800">
+            Pickup Promise Time (Required before Data Entry)
+          </label>
+          <span className="text-[11px] font-medium text-emerald-800">
+            {(() => {
+              const raw = (promiseDraftById[current.id] ?? current.promiseCode ?? '').trim();
+              if (!raw) return 'Enter U, U5, W, W30, 20m, 1h, 1d, or pick date/time';
+              const p = parsePromiseTime(raw);
+              return `Target: ${p.code} (${p.label})`;
+            })()}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={promiseDraftById[current.id] ?? current.promiseCode ?? ''}
+            onChange={(e) => {
+              const v = e.target.value;
+              setPromiseError('');
+              setPromiseDraftById((prev) => ({ ...prev, [current.id]: v }));
+              if (v.trim()) onUpdatePromiseTime?.(current.id, v.trim());
+            }}
+            placeholder="e.g. U, U5, W, W30, 20m, 2h, 1d"
+            className="min-w-[180px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900"
+          />
+          <input
+            type="datetime-local"
+            onChange={(e) => {
+              if (!e.target.value) return;
+              setPromiseError('');
+              setPromiseDraftById((prev) => ({ ...prev, [current.id]: e.target.value }));
+              onUpdatePromiseTime?.(current.id, e.target.value);
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+          />
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { label: 'U (5m)', val: 'U' },
+            { label: 'W (15m)', val: 'W' },
+            { label: 'W30', val: 'W30' },
+            { label: '1h', val: '1h' },
+            { label: '4h', val: '4h' },
+            { label: '1d', val: '1d' },
+          ].map((chip) => (
+            <button
+              key={chip.val}
+              type="button"
+              onClick={() => {
+                setPromiseError('');
+                setPromiseDraftById((prev) => ({ ...prev, [current.id]: chip.val }));
+                onUpdatePromiseTime?.(current.id, chip.val);
+              }}
+              className="rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-700 hover:border-emerald-600 hover:bg-emerald-50 hover:text-emerald-800"
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+        {promiseError && <p className="text-xs font-semibold text-rose-700">{promiseError}</p>}
+      </div>
+      <button
+        type="button"
+        onClick={() => {
+          const chosen = (promiseDraftById[current.id] ?? current.promiseCode ?? '').trim();
+          if (!chosen) {
+            setPromiseError('Select or enter a pickup promise time before submitting to Data Entry.');
+            return;
+          }
+          onUpdatePromiseTime?.(current.id, chosen);
+          onSubmitToDataEntry(current.id);
+        }}
+        className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+      >
+        Submit to Data Entry
+      </button>
             </div>
           </div>
         </div>
