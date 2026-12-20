@@ -11,6 +11,7 @@ import {
   runClinicalEngine,
 } from './data/samples';
 import { translateSigShorthand } from './utils/sig';
+import { evaluateTherapeuticAppropriateness } from './utils/clinicalEngine';
 import { verifyFieldsAgainstImage } from './utils/imageVerification';
 import { addTwoYearsIso, computeTotalQty, emptyFields, validateRxFields } from './utils/validation';
 import {
@@ -158,7 +159,7 @@ const AppInner: React.FC = () => {
   const [dpdLoadingId, setDpdLoadingId] = useState<string | null>(null);
   const [dpdStatusById, setDpdStatusById] = useState<Record<string, string>>({});
   const [declineNote, setDeclineNote] = useState<string>('');
-  const [clinicalAlertsByRx, setClinicalAlertsByRx] = useState<Record<string, ReturnType<typeof runClinicalEngine>>>({});
+  const [clinicalAlertsByRx, setClinicalAlertsByRx] = useState<Record<string, ReturnType<typeof evaluateTherapeuticAppropriateness>>>({});
   const [verificationByRx, setVerificationByRx] = useState<
     Record<string, ReturnType<typeof verifyFieldsAgainstImage>>
   >({});
@@ -1254,7 +1255,7 @@ const AppInner: React.FC = () => {
                                 return;
                               }
                               if (cfg.stage === 'Clinical Verification') {
-                                const alerts = runClinicalEngine(current);
+                                const alerts = evaluateTherapeuticAppropriateness(current);
                                 setClinicalAlertsByRx((prev) => ({ ...prev, [current.id]: alerts }));
                                 const hasHigh = alerts.some((a) => a.severity === 'High');
                                 notify(
