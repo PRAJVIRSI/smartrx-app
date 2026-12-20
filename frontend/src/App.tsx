@@ -892,9 +892,9 @@ const AppInner: React.FC = () => {
               );
             };
 
-            const handleDpdLookup = async () => {
+            const handleDpdLookup = async (overrideName?: string) => {
               if (!current) return;
-              const name = String(f.drugName || '').trim();
+              const name = String(overrideName ?? f.drugName ?? '').trim();
               const key = name.toLowerCase();
               const matched =
                 VERIFIED_DPD_DINS[key] ||
@@ -1238,7 +1238,7 @@ const AppInner: React.FC = () => {
                             dpdLoading={dpdLoadingId === current.id}
                             dpdStatus={dpdStatusById[current.id]}
                             onChange={(key, value) => updateField(key, value)}
-                            onLookupDpd={handleDpdLookup}
+                            onLookupDpd={() => { void handleDpdLookup(); }}
                             onAutoAction={() => {
                               if (cfg.stage === 'Data Verification') {
                                 const report = verifyFieldsAgainstImage(current.fields, current.groundTruth);
@@ -1278,9 +1278,10 @@ const AppInner: React.FC = () => {
                               updateField('dispenseQty', Number(gt.dispenseQty) || prescribedQty || 30);
                               updateField('daysSupply', Number(gt.daysSupply) || 30);
                               updateField('interval', String(gt.interval || 'Q12H'));
+                              const resolvedDrugName = String(f.drugName || gt.drugName || '').trim();
                               if (!f.drugName && gt.drugName) updateField('drugName', String(gt.drugName));
                               if (!f.sigShort) updateField('sigShort', String(gt.sigShort || '1 tab PO BID'));
-                              handleDpdLookup();
+                              void handleDpdLookup(resolvedDrugName);
                             }}
                             onSubmit={() => {
                               if (cfg.stage === 'Data Verification') {

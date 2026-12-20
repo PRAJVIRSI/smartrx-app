@@ -138,13 +138,10 @@ export const DataEntryForm: React.FC<DataEntryFormProps> = ({
           <input value={fields.drugName} onChange={(e) => onChange('drugName', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" />
         </label>
         <div className="space-y-1">
-          <span className="font-semibold text-[#5c6d67]">DIN (Health Canada DPD)</span>
+          <span className="font-semibold text-[#5c6d67]">DIN (Auto-fetched on Auto Data Entry)</span>
           <div className="flex gap-1.5">
             <input value={fields.din} onChange={(e) => onChange('din', e.target.value)} placeholder="Fetch from DPD" className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5 font-mono" />
-            <button type="button" disabled={dpdLoading} onClick={onLookupDpd} className="rounded border border-[#1f6b5b] bg-[#e6f3ee] px-2.5 font-semibold text-[#1f6b5b]">
-              {dpdLoading ? '...' : 'DPD'}
-            </button>
-          </div>
+            </div>
           {dpdStatus && <p className="text-[11px] text-[#5c6d67]">{dpdStatus}</p>}
         </div>
 
