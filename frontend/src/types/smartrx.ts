@@ -62,31 +62,33 @@ export interface StaffUser {
 }
 
 export interface RxFields {
-  rxNumber: string;
-  clinicName: string;
-  clinicAddress: string;
-  prescriberName: string;
-  cpsoLicense: string;
-  phone: string;
-  fax: string;
+  // Patient Info
   patientName: string;
   dob: string;
-  gender: string;
-  patientAddress: string;
+  // Prescriber Info
+  prescriberName: string;
+  cpsoLicense: string;
+  clinicAddress: string;
+  phone: string;
+  fax: string;
+  // Medication & SIG
+  rxNumber: string;
   drugName: string;
   din: string;
   strength: string;
   dosageForm: string;
   sigShorthand: string;
   sigTranslated: string;
+  // Dispensing & Quantities
   prescribedQty: string;
   refills: string;
   txQty: string;
   daysSupply: string;
+  intervalDays: string;
   totalQty: string;
   qtyRemaining: string;
   refillsRemaining: string;
-  intervalDays: string;
+  // Dates
   writtenDate: string;
   serviceDate: string;
   expiryDate: string;

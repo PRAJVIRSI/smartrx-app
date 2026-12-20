@@ -24,10 +24,10 @@ export const RxDocumentPreview: React.FC<{ rx: RxRecord }> = ({ rx }) => {
     <div className="rounded-2xl border border-slate-300 bg-white p-5 font-sans text-slate-900 shadow-sm">
       <div className="border-2 border-slate-800 px-3 py-2">
         <p className="text-sm font-extrabold tracking-wide text-slate-900">
-          PRESCRIPTION — SYNTHETIC TEST DATA
+          PRESCRIPTION - SYNTHETIC TEST DATA
         </p>
         <p className="text-xs text-slate-600">
-          {f.clinicName} &nbsp;|&nbsp; {f.clinicAddress}
+          {f.clinicAddress} &nbsp;|&nbsp; Rx: <span className="font-mono">{f.rxNumber}</span>
         </p>
       </div>
 
@@ -47,8 +47,7 @@ export const RxDocumentPreview: React.FC<{ rx: RxRecord }> = ({ rx }) => {
             Patient Information
           </p>
           <p className="mt-1.5"><span className="font-medium text-slate-500">Patient Name:</span> {f.patientName}</p>
-          <p><span className="font-medium text-slate-500">DOB:</span> {f.dob} &nbsp;&nbsp; <span className="font-medium text-slate-500">Gender:</span> {f.gender}</p>
-          <p><span className="font-medium text-slate-500">Address:</span> {f.patientAddress}</p>
+          <p><span className="font-medium text-slate-500">DOB:</span> {f.dob}</p>
         </div>
 
         <div>
@@ -68,10 +67,10 @@ export const RxDocumentPreview: React.FC<{ rx: RxRecord }> = ({ rx }) => {
           </p>
           <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-slate-700">
             <p>Prescribed Qty: <strong>{f.prescribedQty}</strong></p>
-            <p>No. Refills: <strong>{f.refills}</strong></p>
+            <p>Refills: <strong>{f.refills}</strong></p>
             <p>Tx Qty: <strong>{f.txQty}</strong></p>
             <p>Days Supply: <strong>{f.daysSupply}</strong></p>
-            <p>Total Prescribed: <strong>{f.totalQty}</strong></p>
+            <p>Total Qty: <strong>{f.totalQty}</strong></p>
             <p>Qty Remaining: <strong>{f.qtyRemaining}</strong></p>
             <p>Refills Remaining: <strong>{f.refillsRemaining}</strong></p>
             <p>Interval: <strong>{f.intervalDays} days</strong></p>
