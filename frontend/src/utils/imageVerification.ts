@@ -1,13 +1,16 @@
 ﻿import type { RxFields } from '../types/smartrx';
 import { translateSigShorthand } from './sig';
 
+export type VerifiableFieldKey = keyof RxFields | 'patientHcn' | 'patientAddress';
+type ExtendedRxFields = RxFields & { patientHcn?: string; patientAddress?: string };
+
 export interface ImageVerificationReport {
   passed: boolean;
-  fieldMismatches: Partial<Record<keyof RxFields, string>>;
-  details: { field: keyof RxFields; label: string; entered: string; expected: string }[];
+  fieldMismatches: Partial<Record<VerifiableFieldKey, string>>;
+  details: { field: VerifiableFieldKey; label: string; entered: string; expected: string }[];
 }
 
-const FIELD_LABELS: Partial<Record<keyof RxFields, string>> = {
+const FIELD_LABELS: Partial<Record<VerifiableFieldKey, string>> = {
   patientName: 'Patient Name',
   dob: 'Date of Birth',
   patientHcn: 'Patient HCN',
@@ -35,7 +38,7 @@ const FIELD_LABELS: Partial<Record<keyof RxFields, string>> = {
   expiryDate: 'Expiry Date',
 };
 
-const NUMERIC_KEYS = new Set<keyof RxFields>([
+const NUMERIC_KEYS = new Set<VerifiableFieldKey>([
   'prescribedQty',
   'refills',
   'totalQty',
@@ -46,7 +49,7 @@ const NUMERIC_KEYS = new Set<keyof RxFields>([
   'refillsRemaining',
 ]);
 
-function normalizeValue(key: keyof RxFields, raw: string): string {
+function normalizeValue(key: VerifiableFieldKey, raw: string): string {
   const trimmed = raw.trim();
   if (NUMERIC_KEYS.has(key)) {
     const n = Number(trimmed);
@@ -62,17 +65,18 @@ export function verifyFieldsAgainstImage(
   entered: RxFields,
   groundTruth: RxFields
 ): ImageVerificationReport {
-  const fieldMismatches: Partial<Record<keyof RxFields, string>> = {};
+  const actualExt = entered as ExtendedRxFields;
+  const expectedExt = groundTruth as ExtendedRxFields;
+  const fieldMismatches: Partial<Record<VerifiableFieldKey, string>> = {};
   const details: ImageVerificationReport['details'] = [];
 
-  (Object.keys(FIELD_LABELS) as (keyof RxFields)[]).forEach((key) => {
+  (Object.keys(FIELD_LABELS) as VerifiableFieldKey[]).forEach((key) => {
     const label = FIELD_LABELS[key];
     if (!label) return;
 
-    const expectedRaw = String(groundTruth[key] ?? '').trim();
-    const actualRaw = String(entered[key] ?? '').trim();
+    const expectedRaw = String(expectedExt[key] ?? '').trim();
+    const actualRaw = String(actualExt[key] ?? '').trim();
 
-    // Optional patient HCN/Address/DIN: only flag if image explicitly has a value that conflicts
     if (!expectedRaw && !actualRaw) return;
     if (!expectedRaw && (key === 'patientHcn' || key === 'patientAddress')) return;
 
