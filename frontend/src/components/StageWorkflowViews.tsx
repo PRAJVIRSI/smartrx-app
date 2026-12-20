@@ -22,60 +22,112 @@ export interface ApprovedRxSummary {
   expiryDate: string;
 }
 
-function buildMedicationFallbackSvg(drugName: string, din: string): string {
+const CURATED_MED_IMAGES: Record<string, string> = {
+  // Optional: drop real product photos in frontend/public/meds/ and map them here
+  // atorvastatin: '/meds/atorvastatin.jpg',
+  // metformin: '/meds/metformin.jpg',
+  // amoxicillin: '/meds/amoxicillin.jpg',
+};
+
+function detectDosageForm(drugName: string): 'capsule' | 'tablet' | 'bottle' {
+  const q = (drugName || '').toLowerCase();
+  if (q.includes('cap') || q.includes('amoxicillin')) return 'capsule';
+  if (q.includes('syrup') || q.includes('solution') || q.includes('drops') || q.includes('inhaler') || q.includes('cream')) {
+    return 'bottle';
+  }
+  return 'tablet';
+}
+
+function buildDosageFormFallbackSvg(drugName: string, din: string): string {
   const safeName = (drugName || 'Medication').replace(/[<>&"]/g, '');
   const safeDin = (din || 'DIN Pending').replace(/[<>&"]/g, '');
+  const form = detectDosageForm(drugName);
+
+  const artwork =
+    form === 'capsule'
+      ? `<g transform="translate(260,152)">
+           <rect x="-95" y="-34" width="98" height="68" rx="34" fill="#b91c1c" stroke="#7f1d1d" stroke-width="3"/>
+           <rect x="-5" y="-34" width="100" height="68" rx="34" fill="#f8fafc" stroke="#475569" stroke-width="3"/>
+           <rect x="-6" y="-32" width="12" height="64" fill="#e2e8f0"/>
+         </g>`
+      : form === 'bottle'
+      ? `<g transform="translate(260,148)">
+           <rect x="-34" y="-76" width="68" height="24" rx="6" fill="#334155"/>
+           <rect x="-56" y="-52" width="112" height="142" rx="14" fill="#e6f3ee" stroke="#1f6b5b" stroke-width="3.5"/>
+           <rect x="-44" y="-16" width="88" height="72" rx="6" fill="#ffffff" stroke="#cfd9d4" stroke-width="2"/>
+         </g>`
+      : `<g transform="translate(260,152)">
+           <circle cx="-55" cy="0" r="38" fill="#ffffff" stroke="#1f6b5b" stroke-width="3.5"/>
+           <line x1="-82" y1="0" x2="-28" y2="0" stroke="#94a3b8" stroke-width="2.5"/>
+           <ellipse cx="48" cy="0" rx="54" ry="30" fill="#fef3c7" stroke="#b45309" stroke-width="3.5"/>
+         </g>`;
+
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="380" viewBox="0 0 520 380">
-    <rect width="520" height="380" rx="16" fill="#f3f6f4"/>
+    <rect width="520" height="380" rx="16" fill="#eef3f0"/>
     <rect x="24" y="24" width="472" height="332" rx="12" fill="#ffffff" stroke="#cfd9d4" stroke-width="2"/>
-    <g transform="translate(260,150)">
-      <ellipse cx="0" cy="0" rx="92" ry="44" fill="#e6f3ee" stroke="#1f6b5b" stroke-width="4"/>
-      <line x1="-88" y1="0" x2="88" y2="0" stroke="#1f6b5b" stroke-width="3" stroke-dasharray="6,4"/>
-    </g>
-    <text x="260" y="240" text-anchor="middle" font-family="Arial, sans-serif" font-size="22" font-weight="700" fill="#182422">${safeName}</text>
-    <text x="260" y="272" text-anchor="middle" font-family="monospace" font-size="14" fill="#5c6d67">DIN: ${safeDin}</text>
-    <text x="260" y="308" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#6a7d76">Visual Reference — Verify Imprint, Colour &amp; Strength</text>
+    ${artwork}
+    <text x="260" y="256" text-anchor="middle" font-family="Arial, sans-serif" font-size="21" font-weight="700" fill="#182422">${safeName}</text>
+    <text x="260" y="284" text-anchor="middle" font-family="monospace" font-size="13" fill="#5c6d67">DIN: ${safeDin} ? ${form.toUpperCase()}</text>
+    <text x="260" y="316" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#6a7d76">Verify Imprint, Colour &amp; Strength Before Release</text>
   </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 export const MedicationPhotoCard: React.FC<{ drugName: string; din: string }> = ({ drugName, din }) => {
-  const fallback = buildMedicationFallbackSvg(drugName, din);
+  const fallback = buildDosageFormFallbackSvg(drugName, din);
   const [imgUrl, setImgUrl] = useState<string>(fallback);
+  const [sourceTag, setSourceTag] = useState<string>('Dosage Form Ref');
 
   useEffect(() => {
     let active = true;
-    const baseQuery = (drugName || '').split(/\s+/)[0]?.trim();
-    if (!baseQuery) {
-      setImgUrl(fallback);
+    const baseName = (drugName || '').split(/\s+/)[0]?.trim().toLowerCase() || '';
+    const curated = CURATED_MED_IMAGES[baseName];
+
+    if (curated) {
+      setImgUrl(curated);
+      setSourceTag('Brand Product Photo');
       return;
     }
-    const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(baseQuery)}`;
-    fetch(url)
+
+    setImgUrl(fallback);
+    setSourceTag('Dosage Form Ref');
+
+    if (!baseName) return;
+
+    const rxImageUrl = `https://rximage.nlm.nih.gov/api/rximage/1/rxnav?name=${encodeURIComponent(baseName)}`;
+    fetch(rxImageUrl)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active) return;
-        const thumb = data?.originalimage?.source || data?.thumbnail?.source;
-        setImgUrl(typeof thumb === 'string' && thumb.startsWith('http') ? thumb : fallback);
+        const first = Array.isArray(data?.nlmRxImages) ? data.nlmRxImages[0] : null;
+        const candidate = first?.imageUrl;
+        if (typeof candidate === 'string' && candidate.startsWith('http')) {
+          setImgUrl(candidate);
+          setSourceTag('NIH RxImage');
+        }
       })
       .catch(() => {
-        if (active) setImgUrl(fallback);
+        // keep dosage-form fallback
       });
+
     return () => {
       active = false;
     };
-  }, [drugName, din]);
+  }, [drugName, din, fallback]);
 
   return (
     <div className="overflow-hidden rounded-xl border border-[#cfd9d4] bg-white p-3">
       <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-[#5c6d67]">
-        <span>Medication Reference Photo</span>
+        <span>Medication Photo ? {sourceTag}</span>
         <span className="font-mono">{din || 'DIN Pending'}</span>
       </div>
       <img
         src={imgUrl}
         alt={drugName}
-        onError={() => setImgUrl(fallback)}
+        onError={() => {
+          setImgUrl(fallback);
+          setSourceTag('Dosage Form Ref');
+        }}
         className="max-h-[420px] w-full rounded-lg bg-[#f8faf9] object-contain"
       />
     </div>
