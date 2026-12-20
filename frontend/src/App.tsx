@@ -34,7 +34,7 @@ const ROLES: UserRole[] = [
 ];
 
 const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
-type NavTab = 'workflow' | 'pickup' | 'kpi' | 'audit' | 'users' | 'home';
+type NavTab = 'home' | 'workflow' | 'pickup' | 'audit' | 'users';
 type ToastTone = 'success' | 'warn' | 'error';
 
 const GREEN_BTN =
@@ -147,7 +147,7 @@ const App: React.FC = () => {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [promiseTimeInput, setPromiseTimeInput] = useState<string>('W15');
   const [promiseTimeModal, setPromiseTimeModal] = useState<{ mode: 'Upload' | 'Scan'; open: boolean }>({ mode: 'Upload', open: false });
-  const [rxList, setRxList] = useState<RxRecord[]>(() => buildSamplePrescriptions());
+  const [rxList, setRxList] = useState<RxRecord[]>(() => []);
   const [selectedId, setSelectedId] = useState<string>('rx-maple-1');
   const [auditLog, setAuditLog] = useState<AuditEvent[]>([]);
   const [toast, setToast] = useState<{ text: string; tone: ToastTone } | null>(null);
@@ -244,6 +244,7 @@ const App: React.FC = () => {
     setPinLocked(false);
     setShowRoleSwitcher(false);
     notify(`Switched workspace role to ${staff.fullName} (${staff.role})`, 'success');
+    setActiveTab('home');
   };
 
   const handleFileIntake = (e: React.ChangeEvent<HTMLInputElement>, sourceKind: 'Upload' | 'Scan') => {
@@ -718,6 +719,31 @@ const App: React.FC = () => {
       </div>
 
         
+
+        {activeTab === 'home' && (
+          <HomeDashboard
+            rxList={rxList}
+            auditCount={auditLog.length}
+            nowMs={nowMs}
+            onSelectRx={(rxId) => {
+              setSelectedId(rxId);
+              setActiveTab('workflow');
+            }}
+            onOpenStage={(stage) => {
+              const match = rxList.find((r) => r.stage === stage);
+              if (match) setSelectedId(match.id);
+              setActiveTab('workflow');
+            }}
+            onUploadClick={() =>
+              setPromiseModal({
+                open: true,
+                mode: 'Upload',
+                modeType: 'shorthand',
+                manualDateTime: new Date(Date.now() + 30 * 60000).toISOString().slice(0, 16),
+              })
+            }
+          />
+        )}
 
         {activeTab === 'audit' && (
           <div className="w-full overflow-hidden rounded-lg border border-[#cfd9d4] bg-[#fafbf9]">
