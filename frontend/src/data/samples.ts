@@ -2,26 +2,26 @@
 import { addTwoYearsIso, computeTotalQty, emptyFields, todayIso } from '../utils/validation';
 
 export const DEFAULT_USERS: StaffUser[] = [
-  { id: 'u-1', username: 'owner', password: 'password123', pin: '1111', fullName: 'Dr. Anita Sharma, RPh', role: 'Pharmacy Owner', licenseNumber: 'OCP-40219', active: true },
-  { id: 'u-2', username: 'manager', password: 'password123', pin: '2222', fullName: 'Rajvirsinh Purohit, RPh', role: 'Pharmacy Manager', licenseNumber: 'OCP-55108', active: true },
-  { id: 'u-3', username: 'rph', password: 'password123', pin: '3333', fullName: 'Sarah Jenkins, RPh', role: 'Pharmacist', licenseNumber: 'OCP-61920', active: true },
-  { id: 'u-4', username: 'tech', password: 'password123', pin: '4444', fullName: 'Devon Brooks, RPhT', role: 'Pharmacy Technician', licenseNumber: 'OCP-T-8841', active: true },
-  { id: 'u-5', username: 'assistant', password: 'password123', pin: '5555', fullName: 'Priya Patel', role: 'Pharmacy Assistant', active: true },
-  { id: 'u-6', username: 'intern', password: 'password123', pin: '6666', fullName: 'Liam O’Connor', role: 'Pharmacy Intern', licenseNumber: 'OCP-I-3310', active: true },
+  { id: 'u-1', username: 'owner', password: '', pin: '1111', fullName: 'Dr. Anita Sharma, RPh', role: 'Pharmacy Owner', licenseNumber: 'OCP-40219', active: true },
+  { id: 'u-2', username: 'manager', password: '', pin: '2222', fullName: 'Rajvirsinh Purohit, RPh', role: 'Pharmacy Manager', licenseNumber: 'OCP-55108', active: true },
+  { id: 'u-3', username: 'rph', password: '', pin: '3333', fullName: 'Sarah Jenkins, RPh', role: 'Pharmacist', licenseNumber: 'OCP-61920', active: true },
+  { id: 'u-4', username: 'tech', password: '', pin: '4444', fullName: 'Devon Brooks, RPhT', role: 'Pharmacy Technician', licenseNumber: 'OCP-T-8841', active: true },
+  { id: 'u-5', username: 'assistant', password: '', pin: '5555', fullName: 'Priya Patel', role: 'Pharmacy Assistant', active: true },
+  { id: 'u-6', username: 'intern', password: '', pin: '6666', fullName: 'Liam O’Connor', role: 'Pharmacy Intern', licenseNumber: 'OCP-I-3310', active: true },
 ];
 
-const LOCAL_KNOWN_DINS: Record<string, string[]> = {
-  atorvastatin: ['02230711'],
-  amoxicillin: ['00628123'],
-  'metformin er': ['02418910'],
-  metformin: ['02418910'],
-  ramipril: ['02247395'],
-  pantoprazole: ['02241628'],
+const LOCAL_KNOWN_DINS: Record<string, string> = {
+  atorvastatin: '02230711',
+  amoxicillin: '00628123',
+  'metformin er': '02418910',
+  metformin: '02418910',
+  ramipril: '02247395',
+  pantoprazole: '02241628',
 };
 
-/** Fetches DIN only if one exists; never overwrites drugName, strength, or dosageForm. */
+/** Returns an 8-digit DIN only if known/found; never invents or blocks verification. */
 export async function fetchDinOnlyIfExists(drugName: string, currentDin: string): Promise<string> {
-  const cleanCurrent = currentDin.replace(/\D/g, '');
+  const cleanCurrent = (currentDin || '').replace(/\D/g, '');
   if (cleanCurrent.length === 8) return cleanCurrent;
 
   const key = drugName.trim().toLowerCase();
@@ -30,7 +30,7 @@ export async function fetchDinOnlyIfExists(drugName: string, currentDin: string)
   try {
     const res = await fetch(
       `https://health-products.canada.ca/api/drug/drugproduct/?brandname=${encodeURIComponent(key)}`,
-      { signal: AbortSignal.timeout(3500) }
+      { signal: AbortSignal.timeout(3000) }
     );
     if (res.ok) {
       const rows = (await res.json()) as Array<{ drug_identification_number?: string }>;
@@ -38,11 +38,17 @@ export async function fetchDinOnlyIfExists(drugName: string, currentDin: string)
       if (din.length === 8) return din;
     }
   } catch {
-    // Offline/CORS fallback
+    // Offline/CORS safe fallback
   }
 
-  const localMatch = Object.entries(LOCAL_KNOWN_DINS).find(([k]) => key.includes(k));
-  return localMatch?.[1]?.[0] ?? '';
+  const matched = Object.entries(LOCAL_KNOWN_DINS).find(([k]) => key.includes(k));
+  return matched?.[1] ?? '';
+}
+
+export function formatTxNumber(rx: Pick<RxRecord, 'id' | 'groundTruth' | 'fields'>, index = 1): string {
+  const rxNum = (rx.fields.rxNumber || rx.groundTruth.rxNumber || 'RX-000000').replace(/[^A-Za-z0-9-]/g, '');
+  const suffix = rx.id.replace(/\D/g, '').slice(-2) || String(index);
+  return `TX-${rxNum}-${suffix}`;
 }
 
 export function renderPrescriptionImageDataUrl(f: RxFields): string {
@@ -64,17 +70,20 @@ export function renderPrescriptionImageDataUrl(f: RxFields): string {
   ctx.fillText('SYNTHETIC PRESCRIPTION - DEMO TEST IMAGE', 56, 70);
   ctx.fillStyle = '#5a6963';
   ctx.font = '14px Arial, sans-serif';
-  ctx.fillText(`${f.clinicAddress}  |  Rx: ${f.rxNumber}`, 56, 100);
+  ctx.fillText(`${f.clinicAddress}  |  Ref: ${f.rxNumber}`, 56, 100);
+
+  const hcn = (f as RxFields & { patientHcn?: string }).patientHcn || 'On file';
+  const addr = (f as RxFields & { patientAddress?: string }).patientAddress || 'Not listed';
 
   const lines = [
     `PATIENT: ${f.patientName}  |  DOB: ${f.dob}`,
+    `HCN: ${hcn}  |  ADDR: ${addr}`,
     `PRESCRIBER: ${f.prescriberName}  |  CPSO: ${f.cpsoLicense}`,
     `PHONE / FAX: ${f.phone}  |  Fax: ${f.fax}`,
-    `MEDICATION: ${f.drugName} ${f.strength} (${f.dosageForm}) - DIN ${f.din || 'PENDING'}`,
+    `MEDICATION: ${f.drugName} ${f.strength} (${f.dosageForm})`,
     `SIG: ${f.sigShorthand}  ->  ${f.sigTranslated}`,
-    `QTY / REFILLS: Prescribed ${f.prescribedQty}  |  Refills ${f.refills}  |  Tx ${f.txQty}  |  Total ${f.totalQty}`,
-    `SUPPLY / INTERVAL: ${f.daysSupply} days  |  Every ${f.intervalDays} days`,
-    `DATES: Written ${f.writtenDate}  |  Service ${f.serviceDate}  |  Expiry ${f.expiryDate}`,
+    `QTY / REFILLS: Rx ${f.prescribedQty}  |  Refills ${f.refills}  |  Tx ${f.txQty}  |  Total ${f.totalQty}`,
+    `SUPPLY / DATES: ${f.daysSupply}d / ${f.intervalDays}d  |  Svc ${f.serviceDate} -> Exp ${f.expiryDate}`,
   ];
 
   ctx.fillStyle = '#1e2926';
@@ -89,12 +98,12 @@ export function renderPrescriptionImageDataUrl(f: RxFields): string {
 const today = todayIso();
 const expiry = addTwoYearsIso(today);
 
-function makeTruth(partial: Omit<RxFields, 'totalQty' | 'expiryDate'>): RxFields {
-  return {
-    ...partial,
-    totalQty: computeTotalQty(partial.prescribedQty, partial.refills),
-    expiryDate: addTwoYearsIso(partial.serviceDate || today),
-  };
+function makeTruth(partial: Record<string, string>): RxFields {
+  const base = emptyFields() as unknown as Record<string, string>;
+  const merged = { ...base, ...partial } as unknown as RxFields;
+  merged.totalQty = computeTotalQty(merged.prescribedQty, merged.refills);
+  merged.expiryDate = addTwoYearsIso(merged.serviceDate || today);
+  return merged;
 }
 
 const RAW_SAMPLES: { id: string; label: string; profile: RxRecord['patientProfile']; truth: RxFields }[] = [
@@ -104,6 +113,7 @@ const RAW_SAMPLES: { id: string; label: string; profile: RxRecord['patientProfil
     profile: { allergies: ['NKDA'], activeMeds: ['Clarithromycin 500 mg PO BID'], renalNote: 'eGFR 78 mL/min' },
     truth: makeTruth({
       patientName: 'Alex Morgan', dob: '1990-05-14',
+      patientHcn: '9482-310-492-ON', patientAddress: '18 King St E, Toronto, ON M5C 1C4',
       prescriberName: 'Dr. Jordan Patel, MD', cpsoLicense: '98412',
       clinicAddress: '450 Queen St W, Toronto, ON M5V 2A9', phone: '416-555-0148', fax: '416-555-0192',
       rxNumber: 'RX-884120', drugName: 'Atorvastatin', din: '02230711', strength: '20 mg', dosageForm: 'Oral Tablet',
@@ -118,6 +128,7 @@ const RAW_SAMPLES: { id: string; label: string; profile: RxRecord['patientProfil
     profile: { allergies: ['Penicillin'], activeMeds: ['Salbutamol HFA PRN'], renalNote: 'eGFR >90 mL/min' },
     truth: makeTruth({
       patientName: 'Elena Rostova', dob: '1984-03-12',
+      patientHcn: '5190-884-210-ON', patientAddress: '742 College St, Toronto, ON M6G 1C6',
       prescriberName: 'Dr. Meera Kaur, MD', cpsoLicense: '112049',
       clinicAddress: '1012 St Clair Ave W, Toronto, ON M6E 1A4', phone: '416-555-0177', fax: '416-555-0178',
       rxNumber: 'RX-884121', drugName: 'Amoxicillin', din: '00628123', strength: '500 mg', dosageForm: 'Oral Capsule',
@@ -132,6 +143,7 @@ const RAW_SAMPLES: { id: string; label: string; profile: RxRecord['patientProfil
     profile: { allergies: ['Sulfa'], activeMeds: ['Metformin 500 mg PO BID'], renalNote: 'eGFR 64 mL/min' },
     truth: makeTruth({
       patientName: 'Marcus Chen', dob: '1972-11-28',
+      patientHcn: '3029-771-605-ON', patientAddress: '',
       prescriberName: 'Dr. Rafael Gomez, MD', cpsoLicense: '87320',
       clinicAddress: '207 Queens Quay W, Toronto, ON M5J 1A7', phone: '416-555-0112', fax: '416-555-0113',
       rxNumber: 'RX-884122', drugName: 'Metformin ER', din: '02418910', strength: '1000 mg', dosageForm: 'Extended-Release Tablet',
@@ -161,7 +173,7 @@ export function buildSamplePrescriptions(): RxRecord[] {
         action: 'Image Queued',
         actor: 'e-Rx Gateway',
         role: 'System',
-        note: 'Image loaded; fields blank until Auto Data Entry or manual entry.',
+        note: 'Image queued; ready for Auto Data Entry or manual entry.',
       },
     ],
   }));

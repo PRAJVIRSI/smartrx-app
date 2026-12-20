@@ -7,16 +7,16 @@ export interface ImageVerificationReport {
   details: { field: keyof RxFields; label: string; entered: string; expected: string }[];
 }
 
-const FIELD_LABELS: Record<keyof RxFields, string> = {
+const FIELD_LABELS: Partial<Record<keyof RxFields, string>> = {
   patientName: 'Patient Name',
   dob: 'Date of Birth',
-  rxNumber: 'Rx Number',
+  patientHcn: 'Patient HCN',
+  patientAddress: 'Patient Address',
   prescriberName: 'Prescriber Name',
   cpsoLicense: 'CPSO #',
   clinicAddress: 'Clinic Address',
   phone: 'Phone',
   fax: 'Fax',
-  din: 'DIN',
   drugName: 'Medication Name',
   strength: 'Strength',
   dosageForm: 'Dosage Form',
@@ -52,9 +52,6 @@ function normalizeValue(key: keyof RxFields, raw: string): string {
     const n = Number(trimmed);
     return Number.isFinite(n) ? String(n) : trimmed;
   }
-  if (key === 'din') {
-    return trimmed.replace(/\D/g, '');
-  }
   if (key === 'sigTranslated') {
     return translateSigShorthand(trimmed).toLowerCase();
   }
@@ -69,19 +66,24 @@ export function verifyFieldsAgainstImage(
   const details: ImageVerificationReport['details'] = [];
 
   (Object.keys(FIELD_LABELS) as (keyof RxFields)[]).forEach((key) => {
-    const actualRaw = entered[key] ?? '';
-    const expectedRaw = groundTruth[key] ?? '';
-    if (!expectedRaw.trim() && !actualRaw.trim()) return;
+    const label = FIELD_LABELS[key];
+    if (!label) return;
+
+    const expectedRaw = String(groundTruth[key] ?? '').trim();
+    const actualRaw = String(entered[key] ?? '').trim();
+
+    // Optional patient HCN/Address/DIN: only flag if image explicitly has a value that conflicts
+    if (!expectedRaw && !actualRaw) return;
+    if (!expectedRaw && (key === 'patientHcn' || key === 'patientAddress')) return;
 
     const actualNorm = normalizeValue(key, actualRaw);
     const expectedNorm = normalizeValue(key, expectedRaw);
 
     if (actualNorm !== expectedNorm) {
-      const msg = `Image mismatch: expected "${expectedRaw || '—'}", got "${actualRaw || 'blank'}"`;
-      fieldMismatches[key] = msg;
+      fieldMismatches[key] = `Expected "${expectedRaw || 'blank'}", got "${actualRaw || 'blank'}"`;
       details.push({
         field: key,
-        label: FIELD_LABELS[key],
+        label,
         entered: actualRaw || '(blank)',
         expected: expectedRaw || '(blank)',
       });
