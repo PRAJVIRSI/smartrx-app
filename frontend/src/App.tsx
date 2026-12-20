@@ -34,7 +34,7 @@ const ROLES: UserRole[] = [
 ];
 
 const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
-type NavTab = 'workflow' | 'pickup' | 'kpi' | 'audit' | 'users';
+type NavTab = 'workflow' | 'pickup' | 'kpi' | 'audit' | 'users' | 'home';
 type ToastTone = 'success' | 'warn' | 'error';
 
 const GREEN_BTN =
@@ -140,8 +140,6 @@ export const App: React.FC = () => {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [promiseTimeInput, setPromiseTimeInput] = useState<string>('W15');
   const [promiseTimeModal, setPromiseTimeModal] = useState<{ mode: 'Upload' | 'Scan'; open: boolean }>({ mode: 'Upload', open: false });
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [promiseTimeInput, setPromiseTimeInput] = useState<string>('W15');
   const [rxList, setRxList] = useState<RxRecord[]>(() => buildSamplePrescriptions());
   const [selectedId, setSelectedId] = useState<string>('rx-maple-1');
   const [auditLog, setAuditLog] = useState<AuditEvent[]>([]);
