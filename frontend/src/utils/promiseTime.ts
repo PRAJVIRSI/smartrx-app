@@ -26,13 +26,40 @@ export interface ParsedPromiseTime {
 }
 
 export function parsePromiseTime(rawInput: string, nowMs: number = Date.now()): ParsedPromiseTime {
-  const clean = (rawInput || '').trim().toUpperCase().replace(/\s+/g, '');
+  const trimmed = (rawInput || '').trim();
+  const clean = trimmed.toUpperCase().replace(/\s+/g, '');
+
+  // Manual datetime-local (e.g. 2026-12-20T14:30)
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)) {
+    const dt = new Date(trimmed);
+    if (!Number.isNaN(dt.getTime())) {
+      const minutes = Math.round((dt.getTime() - nowMs) / 60_000);
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const mm = String(dt.getMinutes()).padStart(2, '0');
+      const code = `${dt.getMonth() + 1}/${dt.getDate()} ${hh}:${mm}`;
+      return {
+        code,
+        minutesFromNow: minutes,
+        dueAtIso: dt.toISOString(),
+        isWaiter: minutes <= 15 && minutes >= 0,
+        label: `Due ${code}`,
+      };
+    }
+  }
 
   let minutes = 60;
   let isWaiter = false;
   let code = clean || '1H';
 
-  if (clean === 'W') {
+  if (clean === 'U' || clean === 'URGENT') {
+    minutes = 5;
+    isWaiter = true;
+    code = 'U5';
+  } else if (/^U\d+$/.test(clean)) {
+    minutes = Math.max(1, parseInt(clean.slice(1), 10));
+    isWaiter = true;
+    code = `U${minutes}`;
+  } else if (clean === 'W' || clean === 'WAIT') {
     minutes = 15;
     isWaiter = true;
     code = 'W15';
@@ -60,7 +87,9 @@ export function parsePromiseTime(rawInput: string, nowMs: number = Date.now()): 
 
   const dueAtIso = new Date(nowMs + minutes * 60_000).toISOString();
   const label = isWaiter
-    ? `Waiter (${minutes}m)`
+    ? code.startsWith('U')
+      ? `Urgent (${minutes}m)`
+      : `Waiter (${minutes}m)`
     : minutes < 60
       ? `${minutes}m`
       : minutes < 1440
