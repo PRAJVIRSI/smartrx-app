@@ -23,10 +23,11 @@ export interface ApprovedRxSummary {
 }
 
 const CURATED_MED_IMAGES: Record<string, string> = {
-  // Optional: drop real product photos in frontend/public/meds/ and map them here
-  // atorvastatin: '/meds/atorvastatin.jpg',
-  // metformin: '/meds/metformin.jpg',
-  // amoxicillin: '/meds/amoxicillin.jpg',
+  atorvastatin: '/meds/atorvastatin.jpg',
+  lipitor: '/meds/atorvastatin.jpg',
+  metformin: '/meds/metformin.jpg',
+  glucophage: '/meds/metformin.jpg',
+  amoxicillin: '/meds/amoxicillin.jpg',
 };
 
 function detectDosageForm(drugName: string): 'capsule' | 'tablet' | 'bottle' {
@@ -68,72 +69,68 @@ function buildDosageFormFallbackSvg(drugName: string, din: string): string {
     ${artwork}
     <text x="260" y="256" text-anchor="middle" font-family="Arial, sans-serif" font-size="21" font-weight="700" fill="#182422">${safeName}</text>
     <text x="260" y="284" text-anchor="middle" font-family="monospace" font-size="13" fill="#5c6d67">DIN: ${safeDin} ? ${form.toUpperCase()}</text>
-    <text x="260" y="316" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#6a7d76">Verify Imprint, Colour &amp; Strength Before Release</text>
+    <text x="260" y="316" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#6a7d76">Add image in public/meds/ or upload below</text>
   </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 export const MedicationPhotoCard: React.FC<{ drugName: string; din: string }> = ({ drugName, din }) => {
   const fallback = buildDosageFormFallbackSvg(drugName, din);
-  const [imgUrl, setImgUrl] = useState<string>(fallback);
-  const [sourceTag, setSourceTag] = useState<string>('Dosage Form Ref');
+  const baseName = (drugName || '').split(/\s+/)[0]?.trim().toLowerCase() || '';
+  const curated = CURATED_MED_IMAGES[baseName];
+
+  const [customUrl, setCustomUrl] = useState<string | null>(null);
+  const [imgUrl, setImgUrl] = useState<string>(curated || fallback);
+  const [sourceTag, setSourceTag] = useState<string>(curated ? 'Local /meds/ Photo' : 'Dosage Ref');
 
   useEffect(() => {
-    let active = true;
-    const baseName = (drugName || '').split(/\s+/)[0]?.trim().toLowerCase() || '';
-    const curated = CURATED_MED_IMAGES[baseName];
-
-    if (curated) {
-      setImgUrl(curated);
-      setSourceTag('Brand Product Photo');
+    if (customUrl) {
+      setImgUrl(customUrl);
+      setSourceTag('Uploaded Ref');
       return;
     }
+    if (curated) {
+      setImgUrl(curated);
+      setSourceTag('Local /meds/ Photo');
+    } else {
+      setImgUrl(fallback);
+      setSourceTag('Dosage Ref');
+    }
+  }, [curated, customUrl, fallback]);
 
-    setImgUrl(fallback);
-    setSourceTag('Dosage Form Ref');
-
-    if (!baseName) return;
-
-    const rxImageUrl = `https://rximage.nlm.nih.gov/api/rximage/1/rxnav?name=${encodeURIComponent(baseName)}`;
-    fetch(rxImageUrl)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!active) return;
-        const first = Array.isArray(data?.nlmRxImages) ? data.nlmRxImages[0] : null;
-        const candidate = first?.imageUrl;
-        if (typeof candidate === 'string' && candidate.startsWith('http')) {
-          setImgUrl(candidate);
-          setSourceTag('NIH RxImage');
-        }
-      })
-      .catch(() => {
-        // keep dosage-form fallback
-      });
-
-    return () => {
-      active = false;
+  const onPickPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setCustomUrl(reader.result);
     };
-  }, [drugName, din, fallback]);
+    reader.readAsDataURL(file);
+  };
 
   return (
     <div className="overflow-hidden rounded-xl border border-[#cfd9d4] bg-white p-3">
-      <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-[#5c6d67]">
+      <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold text-[#5c6d67]">
         <span>Medication Photo ? {sourceTag}</span>
-        <span className="font-mono">{din || 'DIN Pending'}</span>
+        <label className="cursor-pointer rounded border border-[#cfd9d4] bg-[#f8faf9] px-2 py-0.5 text-[#182422] hover:bg-[#e6f3ee]">
+          Upload Photo
+          <input type="file" accept="image/*" onChange={onPickPhoto} className="hidden" />
+        </label>
       </div>
       <img
         src={imgUrl}
         alt={drugName}
         onError={() => {
           setImgUrl(fallback);
-          setSourceTag('Dosage Form Ref');
+          setSourceTag('Dosage Ref');
         }}
         className="max-h-[420px] w-full rounded-lg bg-[#f8faf9] object-contain"
       />
+      <div className="mt-1.5 text-right font-mono text-[10px] text-[#6a7d76]">{din || 'DIN Pending'}</div>
     </div>
   );
 };
-
 export const ApprovedDataCard: React.FC<{ summary: ApprovedRxSummary; title?: string }> = ({
   summary,
   title = 'Clinically Approved Prescription Data',
