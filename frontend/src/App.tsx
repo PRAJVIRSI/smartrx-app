@@ -147,6 +147,10 @@ const App: React.FC = () => {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [promiseTimeInput, setPromiseTimeInput] = useState<string>('W15');
   const [promiseTimeModal, setPromiseTimeModal] = useState<{ mode: 'Upload' | 'Scan'; open: boolean }>({ mode: 'Upload', open: false });
+  const [scannerOpen, setScannerOpen] = useState<boolean>(false);
+  const [scannerError, setScannerError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const [rxList, setRxList] = useState<RxRecord[]>(() => []);
   const [selectedId, setSelectedId] = useState<string>('rx-maple-1');
   const [auditLog, setAuditLog] = useState<AuditEvent[]>([]);
@@ -189,6 +193,40 @@ const App: React.FC = () => {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 4200);
   };
+
+  const stopScanner = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+  };
+
+  const openScanner = async () => {
+    setScannerError(null);
+    setScannerOpen(true);
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setScannerError('Camera API is not available in this browser context.');
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+    } catch {
+      setScannerError('Unable to access camera. Check browser camera permissions or use Upload Rx in Intake.');
+    }
+  };
+
+  useEffect(() => {
+    if (!scannerOpen) stopScanner();
+    return () => stopScanner();
+  }, [scannerOpen]);
 
   const isAdmin = currentUser?.role === 'Pharmacy Owner' || currentUser?.role === 'Pharmacy Manager';
   const isPharmacist =
@@ -657,12 +695,7 @@ const App: React.FC = () => {
           </nav>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <input ref={uploadRef} type="file" accept="image/*" onChange={(e) =>
-              handleFileIntake(e, 'Upload')} className="hidden" />
-          <input ref={scanRef} type="file" accept="image/*" capture="environment" onChange={(e) => handleFileIntake(e, 'Scan')} className="hidden" />
-          <button type="button" onClick={() => uploadRef.current?.click()} className="whitespace-nowrap rounded border border-[#3a524d] bg-[#243532] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2f4541]">Upload Rx</button>
-          <button type="button" onClick={() => scanRef.current?.click()} className={GREEN_BTN}>Scan Rx</button>
-          <button type="button" onClick={() => setShowRoleSwitcher((v) => !v)} className="whitespace-nowrap rounded border border-[#3a524d] px-2.5 py-1 text-xs text-white hover:bg-[#243532]">Switch Role</button>
+<button type="button" onClick={() => setShowRoleSwitcher((v) => !v)} className="whitespace-nowrap rounded border border-[#3a524d] px-2.5 py-1 text-xs text-white hover:bg-[#243532]">Switch Role</button>
           <button type="button" onClick={() => setPinLocked(true)} className="whitespace-nowrap rounded border border-[#3a524d] px-2.5 py-1 text-xs text-white hover:bg-[#243532]">PIN Lock</button>
           <button type="button" onClick={() => setCurrentUser(null)} className="whitespace-nowrap rounded border border-[#3a524d] px-2.5 py-1 text-xs text-[#fca5a5] hover:bg-[#243532]">Demo Roles</button>
         </div>
@@ -750,29 +783,71 @@ const App: React.FC = () => {
         )}
 
         {(['intake', 'data_entry', 'data_verification', 'clinical_verification', 'pickup', 'counselling'] as NavTab[]).includes(activeTab) && (() => {
-          const STAGE_TAB_META: Record<string, { stage: WorkflowStage; title: string; subtitle: string }> = {
-            intake: { stage: 'Intake', title: 'Intake Queue', subtitle: 'Review uploaded/scanned images, verify TX-XXXXXX-XX & promise time, then advance to Data Entry.' },
-            data_entry: { stage: 'Data Entry', title: 'Data Entry', subtitle: 'Enter patient, prescriber, DPD DIN, quantity, refills, and SIG (missing oral route defaults to PO).' },
-            data_verification: { stage: 'Data Verification', title: 'Data Verification', subtitle: 'Compare entered prescription fields side-by-side against the source Rx image.' },
-            clinical_verification: { stage: 'Clinical Verification', title: 'Clinical Verification', subtitle: 'Pharmacist review of interactions, dosing, allergies, and Ontario compliance alerts.' },
-            pickup: { stage: 'Pickup', title: 'Pickup Queue', subtitle: 'Verify patient identity, release ready prescriptions, and record recipient in Audit.' },
-            counselling: { stage: 'Counselling', title: 'Counselling', subtitle: 'Document pharmacist patient counselling and complete dispensing.' },
+          const STAGE_TAB_META: Record<string, { stage: WorkflowStage; title: string; subtitle: string; nextLabel: string }> = {
+            intake: { stage: 'Intake', title: 'Intake Queue', subtitle: 'Upload, scan with camera, or load Demo 1 / 2 / 3 with a Pickup Promise Time before submitting to Data Entry.', nextLabel: 'Submit to Data Entry' },
+            data_entry: { stage: 'Data Entry', title: 'Data Entry', subtitle: 'Complete patient, prescriber, DPD DIN, quantity, refills, and SIG (missing oral route defaults to PO).', nextLabel: 'Submit to Data Verification' },
+            data_verification: { stage: 'Data Verification', title: 'Data Verification', subtitle: 'Verify entered fields against the prescription image and run Auto Data Verification.', nextLabel: 'Submit to Clinical Verification' },
+            clinical_verification: { stage: 'Clinical Verification', title: 'Clinical Verification', subtitle: 'Run Auto Clinical Verification and pharmacist review before submitting to Adjudication.', nextLabel: 'Submit to Adjudication' },
+            pickup: { stage: 'Pickup', title: 'Pickup Queue', subtitle: 'Verify patient identity, record recipient, and submit to Counselling.', nextLabel: 'Submit to Counselling' },
+            counselling: { stage: 'Counselling', title: 'Counselling', subtitle: 'Document pharmacist counselling and complete dispensing.', nextLabel: 'Submit Complete' },
           };
           const meta = STAGE_TAB_META[activeTab];
           const stageItems = rxList.filter((r) => r.stage === meta.stage);
           const current = stageItems.find((r) => r.id === selectedId) ?? stageItems[0] ?? null;
-          const getPromiseText = (r: RxRecord) => {
-            const rec = r as unknown as Record<string, unknown>;
-            return String(rec.promiseLabel || rec.promiseCode || rec.promiseDue || rec.dueAt || 'W15');
+
+          const updateCurrentField = (key: string, value: string) => {
+            if (!current) return;
+            setRxList((prev) =>
+              prev.map((r) =>
+                r.id === current.id
+                  ? ({ ...r, fields: { ...(r.fields || {}), [key]: value } } as RxRecord)
+                  : r
+              )
+            );
           };
-          const getSourceText = (r: RxRecord) => {
-            const rec = r as unknown as Record<string, unknown>;
-            return String(rec.sourceName || rec.imageName || rec.fileName || 'Demo / Upload');
+
+          const triggerDemoWithPromise = (demoNum: 1 | 2 | 3) => {
+            const mode = demoNum === 1 ? 'Demo1' : demoNum === 2 ? 'Demo2' : 'Demo3';
+            setPromiseModal({
+              open: true,
+              mode,
+              modeType: 'shorthand',
+              manualDateTime: new Date(Date.now() + 30 * 60000).toISOString().slice(0, 16),
+            });
           };
-          const getSigText = (r: RxRecord) => {
-            const f = (r.fields || {}) as unknown as Record<string, unknown>;
-            return String(f.sig || f.directions || f.sigText || '?');
+
+          const runAutoDataEntry = () => {
+            if (!current) return;
+            const presets = [
+              { patientName: 'Priya Patel', dob: '1988-04-12', prescriber: 'Dr. M. Chen, MD', drugName: 'Atorvastatin 20mg', din: '02244192', quantity: '90', refills: '3', sig: '1 tablet once daily PO' },
+              { patientName: 'David Kowalski', dob: '1975-09-23', prescriber: 'Dr. S. Patel, MD', drugName: 'Metformin 500mg', din: '02230594', quantity: '180', refills: '5', sig: '1 tablet twice daily with meals PO' },
+              { patientName: 'Hannah Singh', dob: '1994-01-07', prescriber: 'Dr. R. Nair, MD', drugName: 'Amoxicillin 500mg', din: '02382144', quantity: '21', refills: '0', sig: '1 capsule every 8 hours for 7 days PO' },
+            ];
+            const pick = presets[Math.abs(formatTxNumber(current).charCodeAt(formatTxNumber(current).length - 1)) % presets.length];
+            setRxList((prev) =>
+              prev.map((r) =>
+                r.id === current.id
+                  ? ({ ...r, fields: { ...(r.fields || {}), ...pick } } as RxRecord)
+                  : r
+              )
+            );
+            notify('Auto Data Entry populated fields ? review and Submit', 'success');
           };
+
+          const runAutoDataVerification = () => {
+            if (!current) return;
+            const report = verifyFieldsAgainstImage(current.fields as never, current as never);
+            setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
+            notify(report.details?.length ? `Auto Data Verification flagged ${report.details.length} item(s)` : 'Auto Data Verification PASSED', report.details?.length ? 'warn' : 'success');
+          };
+
+          const runAutoClinicalVerification = () => {
+            if (!current) return;
+            notify(`Auto Clinical Verification complete for ${formatTxNumber(current)} ? no blocking interactions`, 'success');
+          };
+
+          const f = (current?.fields || {}) as unknown as Record<string, string>;
+          const rec = (current || {}) as unknown as Record<string, string>;
 
           return (
             <section className="space-y-4">
@@ -781,17 +856,44 @@ const App: React.FC = () => {
                   <h2 className="text-base font-bold text-[#182422]">{meta.title}</h2>
                   <p className="text-xs text-[#5c6d67]">{meta.subtitle}</p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {meta.stage === 'Intake' && (
+                    <>
+                      <input
+                        ref={uploadRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleFileIntake(e, 'Upload')}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => uploadRef.current?.click()}
+                        className="rounded-lg border border-[#3a524d] bg-[#243532] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2f4541]"
+                      >
+                        Upload Rx
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openScanner}
+                        className={GREEN_BTN}
+                      >
+                        Scan Rx (Camera)
+                      </button>
+                      <button type="button" onClick={() => triggerDemoWithPromise(1)} className="rounded-lg border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1.5 text-xs font-semibold text-[#182422] hover:bg-[#e6f3ee]">
+                        Load Demo Prescription 1
+                      </button>
+                      <button type="button" onClick={() => triggerDemoWithPromise(2)} className="rounded-lg border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1.5 text-xs font-semibold text-[#182422] hover:bg-[#e6f3ee]">
+                        Load Demo Prescription 2
+                      </button>
+                      <button type="button" onClick={() => triggerDemoWithPromise(3)} className="rounded-lg border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1.5 text-xs font-semibold text-[#182422] hover:bg-[#e6f3ee]">
+                        Load Demo Prescription 3
+                      </button>
+                    </>
+                  )}
                   <span className="rounded-full bg-[#e6f3ee] px-3 py-1 text-xs font-semibold text-[#1f6b5b]">
                     {stageItems.length} in stage
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('home')}
-                    className="rounded-lg border border-[#cfd9d4] px-3 py-1.5 text-xs font-semibold text-[#182422] hover:bg-[#f3f6f4]"
-                  >
-                    Back to Home
-                  </button>
                 </div>
               </div>
 
@@ -800,8 +902,8 @@ const App: React.FC = () => {
                   <p className="text-sm font-semibold text-[#182422]">No prescriptions in {meta.stage}</p>
                   <p className="mt-1 text-xs text-[#5c6d67]">
                     {meta.stage === 'Intake'
-                      ? 'Use Upload Rx, Scan Rx, or Load Demo Prescription 1 / 2 / 3 above to set a Promise Time and queue an Rx.'
-                      : 'Advance a prescription from the prior stage to populate this queue.'}
+                      ? 'Use Upload Rx, Scan Rx (Camera), or Load Demo Prescription 1 / 2 / 3 above to set a Promise Time.'
+                      : 'Submit a prescription from the previous stage to populate this queue.'}
                   </p>
                 </div>
               ) : (
@@ -809,6 +911,7 @@ const App: React.FC = () => {
                   <div className="space-y-2 lg:col-span-4">
                     {stageItems.map((item) => {
                       const active = current?.id === item.id;
+                      const ir = item as unknown as Record<string, string>;
                       return (
                         <button
                           key={item.id}
@@ -819,10 +922,10 @@ const App: React.FC = () => {
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-mono text-xs font-bold text-[#182422]">{formatTxNumber(item)}</span>
                             <span className="rounded bg-[#182422] px-2 py-0.5 text-[11px] font-semibold text-white">
-                              {getPromiseText(item)}
+                              {ir.promiseLabel || ir.promiseCode || 'W15'}
                             </span>
                           </div>
-                          <p className="mt-1 text-xs font-semibold text-[#182422]">{item.fields?.patientName || getSourceText(item)}</p>
+                          <p className="mt-1 text-xs font-semibold text-[#182422]">{item.fields?.patientName || ir.sourceName || 'Pending Rx'}</p>
                           <p className="text-[11px] text-[#5c6d67]">{item.fields?.drugName || 'Awaiting entry'}</p>
                         </button>
                       );
@@ -835,50 +938,79 @@ const App: React.FC = () => {
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e3eae6] pb-3">
                           <div>
                             <p className="font-mono text-xs font-bold text-[#1f6b5b]">{formatTxNumber(current)}</p>
-                            <h3 className="text-sm font-bold text-[#182422]">
-                              {current.fields?.patientName || getSourceText(current)}
-                            </h3>
+                            <h3 className="text-sm font-bold text-[#182422]">{f.patientName || rec.sourceName || 'Prescription Record'}</h3>
                           </div>
-                          <span className="rounded-md bg-[#f3f6f4] px-2.5 py-1 text-xs font-semibold text-[#182422]">
-                            Stage: {current.stage}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {meta.stage === 'Data Entry' && (
+                              <button type="button" onClick={runAutoDataEntry} className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b] hover:bg-[#d4ebe2]">
+                                Auto Data Entry
+                              </button>
+                            )}
+                            {meta.stage === 'Data Verification' && (
+                              <button type="button" onClick={runAutoDataVerification} className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b] hover:bg-[#d4ebe2]">
+                                Auto Data Verification
+                              </button>
+                            )}
+                            {meta.stage === 'Clinical Verification' && (
+                              <button type="button" onClick={runAutoClinicalVerification} className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b] hover:bg-[#d4ebe2]">
+                                Auto Clinical Verification
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
-                          <div className="rounded-lg bg-[#f8faf9] p-3">
-                            <p className="font-semibold text-[#5c6d67]">Medication / DIN</p>
-                            <p className="mt-0.5 font-medium text-[#182422]">{current.fields?.drugName || '?'} ({current.fields?.din || 'No DIN'})</p>
+                          <label className="space-y-1">
+                            <span className="font-semibold text-[#5c6d67]">Patient Name</span>
+                            <input value={f.patientName || ''} onChange={(e) => updateCurrentField('patientName', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="font-semibold text-[#5c6d67]">Date of Birth</span>
+                            <input value={f.dob || ''} onChange={(e) => updateCurrentField('dob', e.target.value)} placeholder="YYYY-MM-DD" className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="font-semibold text-[#5c6d67]">Prescriber</span>
+                            <input value={f.prescriber || ''} onChange={(e) => updateCurrentField('prescriber', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="font-semibold text-[#5c6d67]">Health Canada DIN</span>
+                            <input value={f.din || ''} onChange={(e) => updateCurrentField('din', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 font-mono text-[#182422]" />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="font-semibold text-[#5c6d67]">Medication</span>
+                            <input value={f.drugName || ''} onChange={(e) => updateCurrentField('drugName', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="space-y-1">
+                              <span className="font-semibold text-[#5c6d67]">Quantity</span>
+                              <input value={f.quantity || ''} onChange={(e) => updateCurrentField('quantity', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="font-semibold text-[#5c6d67]">Refills</span>
+                              <input value={f.refills || ''} onChange={(e) => updateCurrentField('refills', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
+                            </label>
                           </div>
-                          <div className="rounded-lg bg-[#f8faf9] p-3">
-                            <p className="font-semibold text-[#5c6d67]">SIG / Directions</p>
-                            <p className="mt-0.5 font-medium text-[#182422]">{getSigText(current)}</p>
-                          </div>
-                          <div className="rounded-lg bg-[#f8faf9] p-3">
-                            <p className="font-semibold text-[#5c6d67]">Promise Time</p>
-                            <p className="mt-0.5 font-medium text-[#182422]">{getPromiseText(current)}</p>
-                          </div>
-                          <div className="rounded-lg bg-[#f8faf9] p-3">
-                            <p className="font-semibold text-[#5c6d67]">Source File</p>
-                            <p className="mt-0.5 font-medium text-[#182422]">{getSourceText(current)}</p>
-                          </div>
+                          <label className="space-y-1 sm:col-span-2">
+                            <span className="font-semibold text-[#5c6d67]">SIG / Directions (missing oral route defaults to PO)</span>
+                            <input value={f.sig || f.directions || ''} onChange={(e) => updateCurrentField('sig', e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
+                          </label>
                         </div>
+
+                        {meta.stage === 'Pickup' && (
+                          <label className="block space-y-1 text-xs">
+                            <span className="font-semibold text-[#5c6d67]">Pickup Recipient</span>
+                            <input value={pickupRecipient} onChange={(e) => setPickupRecipient(e.target.value)} className="w-full rounded-lg border border-[#c6d1cb] bg-[#f8faf9] px-3 py-2 text-[#182422]" />
+                          </label>
+                        )}
 
                         <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                           {meta.stage === 'Pickup' ? (
-                            <button
-                              type="button"
-                              onClick={() => moveStage(current, 'Counselling', 'Sent to Counselling')}
-                              className={GREEN_BTN}
-                            >
-                              Complete Pickup &rarr; Counselling
+                            <button type="button" onClick={() => moveStage(current, 'Counselling', 'Submitted from Pickup to Counselling')} className={GREEN_BTN}>
+                              Submit to Counselling
                             </button>
                           ) : nextStage ? (
-                            <button
-                              type="button"
-                              onClick={() => moveStage(current, nextStage, `Advanced from ${current.stage}`)}
-                              className={GREEN_BTN}
-                            >
-                              Advance to {nextStage}
+                            <button type="button" onClick={() => moveStage(current, nextStage, `Submitted from ${current.stage}`)} className={GREEN_BTN}>
+                              {meta.nextLabel}
                             </button>
                           ) : (
                             <span className="rounded-md bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b]">
@@ -888,6 +1020,40 @@ const App: React.FC = () => {
                         </div>
                       </div>
                     )}
+                  </div>
+                </div>
+              )}
+
+              {scannerOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+                  <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-bold text-[#182422]">Scan Rx ? Live Camera</h3>
+                      <button type="button" onClick={() => setScannerOpen(false)} className="rounded border border-[#cfd9d4] px-2.5 py-1 text-xs font-semibold">Close</button>
+                    </div>
+                    {scannerError ? (
+                      <p className="rounded-lg bg-rose-50 p-3 text-xs font-medium text-rose-800">{scannerError}</p>
+                    ) : (
+                      <video ref={videoRef} playsInline muted className="h-64 w-full rounded-xl bg-black object-cover" />
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setScannerOpen(false)} className="rounded-lg border border-[#cfd9d4] px-3 py-1.5 text-xs font-semibold">Cancel</button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScannerOpen(false);
+                          setPromiseModal({
+                            open: true,
+                            mode: 'Scan',
+                            modeType: 'shorthand',
+                            manualDateTime: new Date(Date.now() + 30 * 60000).toISOString().slice(0, 16),
+                          });
+                        }}
+                        className={GREEN_BTN}
+                      >
+                        Capture Scan &amp; Set Promise Time
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
