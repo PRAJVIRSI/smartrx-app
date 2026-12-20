@@ -73,12 +73,34 @@ function normalizeValue(key: VerifiableFieldKey, raw: string): string {
   return trimmed.toLowerCase().replace(/\s+/g, ' ');
 }
 
+
+const FIELD_ALIASES: Partial<Record<VerifiableFieldKey, string[]>> = {
+  patientHcn: ['patientHcn', 'healthCard'],
+  patientAddress: ['patientAddress', 'address'],
+  cpsoLicense: ['cpsoLicense', 'licenseNumber'],
+  clinicAddress: ['clinicAddress', 'prescriberAddress'],
+  sigShorthand: ['sigShorthand', 'sigShort'],
+  txQty: ['txQty', 'dispenseQty'],
+  intervalDays: ['intervalDays', 'interval'],
+};
+
+function readFieldValue(record: Record<string, unknown>, key: VerifiableFieldKey): string {
+  const candidates = FIELD_ALIASES[key] || [key];
+  for (const k of candidates) {
+    const v = record[k];
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      return String(v).trim();
+    }
+  }
+  return '';
+}
+
 export function verifyFieldsAgainstImage(
   entered: RxFields,
   groundTruth: RxFields
 ): ImageVerificationReport {
-  const actualExt = entered as ExtendedRxFields;
-  const expectedExt = groundTruth as ExtendedRxFields;
+  const actualExt = entered as unknown as Record<string, unknown>;
+  const expectedExt = groundTruth as unknown as Record<string, unknown>;
   const fieldMismatches: Partial<Record<VerifiableFieldKey, string>> = {};
   const details: ImageVerificationReport['details'] = [];
 
@@ -86,8 +108,8 @@ export function verifyFieldsAgainstImage(
     const label = FIELD_LABELS[key];
     if (!label) return;
 
-    const expectedRaw = String(expectedExt[key] ?? '').trim();
-    const actualRaw = String(actualExt[key] ?? '').trim();
+    const expectedRaw = readFieldValue(expectedExt, key);
+    const actualRaw = readFieldValue(actualExt, key);
 
     if (!expectedRaw && !actualRaw) return;
     if (!expectedRaw && (key === 'patientHcn' || key === 'patientAddress')) return;
