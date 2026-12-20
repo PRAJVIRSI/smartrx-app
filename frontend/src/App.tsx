@@ -125,8 +125,8 @@ export const App: React.FC = () => {
     const saved = localStorage.getItem('smartrx_users_v8');
     return saved ? (JSON.parse(saved) as StaffUser[]) : DEFAULT_USERS;
   });
-  // Default directly to Pharmacy Manager for frictionless recruiter & staff demo (no breach-flagged password form)
-  const [currentUser, setCurrentUser] = useState<StaffUser | null>(() => DEFAULT_USERS[1]);
+ 
+  const [currentUser, setCurrentUser] = useState<StaffUser | null>(null);
   const [sessionStart, setSessionStart] = useState<number>(() => Date.now());
   const [pinLocked, setPinLocked] = useState<boolean>(false);
   const [showRoleSwitcher, setShowRoleSwitcher] = useState<boolean>(false);
