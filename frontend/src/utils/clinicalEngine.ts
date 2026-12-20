@@ -1,16 +1,13 @@
 ﻿import type { RxRecord } from '../types/smartrx';
 
-export type ClinicalAlertSeverity = 'High' | 'Moderate' | 'Info';
+export type ClinicalAlertSeverity = 'High' | 'Moderate';
 
 export interface ClinicalAlert {
   category:
-    | 'Indication'
-    | 'Dose Range & Frequency'
-    | 'Renal / Hepatic'
-    | 'Allergy / Cross-Reactivity'
     | 'Drug-Drug Interaction'
+    | 'Allergy / Cross-Reactivity'
     | 'Duplicate Therapy'
-    | 'Age / Pregnancy';
+    | 'Dose Appropriateness';
   severity: ClinicalAlertSeverity;
   title: string;
   detail: string;
@@ -45,137 +42,103 @@ export function evaluateTherapeuticAppropriateness(rx: RxRecord): ClinicalAlert[
   const dob = getField(rx, ['dob']);
   const age = calcAgeYears(dob);
 
+  const profileMedsRaw = getField(rx, ['existingMedications', 'profileMedications', 'medications']);
+  const allergiesRaw = getField(rx, ['allergies', 'drugAllergies']);
+  const conditionsRaw = getField(rx, ['conditions', 'medicalConditions', 'diagnosis']);
+
+  const profileMeds = profileMedsRaw.toLowerCase();
+  const allergies = allergiesRaw.toLowerCase();
+  const conditions = conditionsRaw.toLowerCase();
+
   const isAtorvastatin = drug.includes('atorvastatin') || drug.includes('lipitor');
   const isMetformin = drug.includes('metformin') || drug.includes('glucophage');
   const isAmoxicillin = drug.includes('amoxicillin');
 
-  // 1. Indication
-  if (isAtorvastatin) {
+  // 1. Drug-Drug Interaction against patient profile medications
+  if (isAtorvastatin && /clarithromycin|itraconazole|ketoconazole|cyclosporine|gemfibrozil|amiodarone/.test(profileMeds)) {
     alerts.push({
-      category: 'Indication',
-      severity: 'Info',
-      title: 'Confirm Indication',
-      detail: 'Verify lipid-lowering or cardiovascular risk-reduction indication (dyslipidemia / ASCVD prevention).',
-    });
-  } else if (isMetformin) {
-    alerts.push({
-      category: 'Indication',
-      severity: 'Info',
-      title: 'Confirm Indication',
-      detail: 'Verify glycemic control indication (e.g., Type 2 diabetes mellitus).',
-    });
-  } else if (isAmoxicillin) {
-    alerts.push({
-      category: 'Indication',
-      severity: 'Info',
-      title: 'Confirm Indication & Culture',
-      detail: 'Confirm suspected bacterial infection, site of infection, and appropriate antibiotic duration.',
-    });
-  }
-
-  // 2. Dose Range & Frequency
-  if (isAtorvastatin && (sig.includes('bid') || sig.includes('twice') || sig.includes('tid') || sig.includes('three times'))) {
-    alerts.push({
-      category: 'Dose Range & Frequency',
+      category: 'Drug-Drug Interaction',
       severity: 'High',
-      title: 'Unusual Atorvastatin Frequency',
-      detail: 'Atorvastatin is typically dosed once daily (OD/QHS). Verify prescribed twice/three-times daily frequency.',
+      title: 'Profile Statin Interaction',
+      detail: `Active profile medication conflicts with atorvastatin (${profileMedsRaw}).`,
     });
   }
-  if (isMetformin && /2500|3000|3500/.test(strength)) {
+  if (isMetformin && /contrast|cimetidine|dolutegravir|topiramate/.test(profileMeds)) {
     alerts.push({
-      category: 'Dose Range & Frequency',
-      severity: 'High',
-      title: 'High Metformin Dose',
-      detail: 'Verify total daily dose does not exceed usual maximum (typically 2000–2550 mg/day).',
-    });
-  }
-  if (isAmoxicillin && sig.includes('qd') && !sig.includes('bid') && !sig.includes('tid')) {
-    alerts.push({
-      category: 'Dose Range & Frequency',
+      category: 'Drug-Drug Interaction',
       severity: 'Moderate',
-      title: 'Check Amoxicillin Dosing Interval',
-      detail: 'Amoxicillin is generally dosed BID or TID depending on indication and severity.',
+      title: 'Profile Metformin Interaction',
+      detail: `Active profile medication may alter metformin clearance (${profileMedsRaw}).`,
     });
   }
 
-  // 3. Renal / Hepatic Considerations
-  if (isMetformin) {
-    alerts.push({
-      category: 'Renal / Hepatic',
-      severity: 'Moderate',
-      title: 'Renal Function (eGFR) Check',
-      detail: 'Verify recent eGFR; reduce dose or avoid metformin in severe renal impairment (eGFR < 30 mL/min/1.73m²).',
-    });
-  }
-  if (isAtorvastatin) {
-    alerts.push({
-      category: 'Renal / Hepatic',
-      severity: 'Moderate',
-      title: 'Hepatic Considerations',
-      detail: 'Confirm no active liver disease or unexplained persistent transaminase elevations.',
-    });
-  }
-  if (isAmoxicillin && age !== null && age >= 65) {
-    alerts.push({
-      category: 'Renal / Hepatic',
-      severity: 'Moderate',
-      title: 'Geriatric Renal Adjustment',
-      detail: 'Confirm CrCl/eGFR in older adult patients; adjust amoxicillin interval if severely reduced.',
-    });
-  }
-
-  // 4. Allergies / Cross-Reactivity
-  if (isAmoxicillin) {
+  // 2. Allergies / Cross-Reactivity
+  if (isAmoxicillin && /penicillin|amoxicillin|beta-lactam|cephalosporin/.test(allergies)) {
     alerts.push({
       category: 'Allergy / Cross-Reactivity',
       severity: 'High',
-      title: 'Beta-Lactam / Penicillin Allergy Screen',
-      detail: 'Verify patient profile for penicillin or cephalosporin hypersensitivity prior to dispensing.',
+      title: 'Beta-Lactam Allergy / Cross-Reactivity',
+      detail: `Patient allergy profile lists "${allergiesRaw}".`,
     });
-  }
-
-  // 5. Drug-Drug Interactions
-  if (isAtorvastatin) {
+  } else if (allergies && drug && allergies.includes(drug.split(/\s+/)[0])) {
     alerts.push({
-      category: 'Drug-Drug Interaction',
-      severity: 'Moderate',
-      title: 'CYP3A4 / Statin Interactions',
-      detail: 'Screen profile for strong CYP3A4 inhibitors (e.g., clarithromycin, itraconazole) and excess grapefruit intake.',
-    });
-  }
-  if (isMetformin) {
-    alerts.push({
-      category: 'Drug-Drug Interaction',
-      severity: 'Moderate',
-      title: 'Contrast Media & Alcohol',
-      detail: 'Screen for iodinated contrast procedures and excessive alcohol use (lactic acidosis risk).',
-    });
-  }
-
-  // 6. Duplicate Therapy
-  alerts.push({
-    category: 'Duplicate Therapy',
-    severity: 'Info',
-    title: 'Profile Duplicate Therapy Check',
-    detail: 'Confirm no active duplicate medication or same-class therapy on patient profile (demo single-Rx view).',
-  });
-
-  // 7. Age / Pregnancy Contraindications
-  if (isAtorvastatin) {
-    alerts.push({
-      category: 'Age / Pregnancy',
+      category: 'Allergy / Cross-Reactivity',
       severity: 'High',
-      title: 'Pregnancy / Lactation Contraindication',
-      detail: 'Statins are generally contraindicated in pregnancy and breastfeeding. Confirm status if of childbearing potential.',
+      title: 'Direct Drug Allergy Match',
+      detail: `Patient allergy profile lists "${allergiesRaw}".`,
     });
   }
-  if (age !== null && age < 18) {
+
+  // 3. Duplicate Therapy against patient profile
+  const drugToken = drug.split(/\s+/)[0];
+  if (drugToken && profileMeds.includes(drugToken)) {
     alerts.push({
-      category: 'Age / Pregnancy',
+      category: 'Duplicate Therapy',
+      severity: 'High',
+      title: 'Duplicate Therapy on Profile',
+      detail: `${drugToken} already appears in patient profile medications.`,
+    });
+  }
+  if (isAtorvastatin && /simvastatin|rosuvastatin|pravastatin|lovastatin/.test(profileMeds)) {
+    alerts.push({
+      category: 'Duplicate Therapy',
+      severity: 'High',
+      title: 'Duplicate Statin Class',
+      detail: 'Another statin is already present in patient profile medications.',
+    });
+  }
+
+  // 4. Dose Appropriateness by age & condition
+  if (isAtorvastatin && (sig.includes('bid') || sig.includes('twice') || sig.includes('tid') || sig.includes('three times'))) {
+    alerts.push({
+      category: 'Dose Appropriateness',
+      severity: 'High',
+      title: 'Frequency Outside Standard Range',
+      detail: 'Atorvastatin is typically once daily; verify multi-daily dosing with prescriber.',
+    });
+  }
+  if (isMetformin && /renal|ckd|kidney/.test(conditions) && /2000|2500|2550|3000/.test(strength)) {
+    alerts.push({
+      category: 'Dose Appropriateness',
+      severity: 'High',
+      title: 'Renal Condition Dose Check',
+      detail: 'Verify eGFR/renal dosing limits for metformin against documented kidney condition.',
+    });
+  }
+  if (isAtorvastatin && /pregnancy|pregnant/.test(conditions)) {
+    alerts.push({
+      category: 'Dose Appropriateness',
+      severity: 'High',
+      title: 'Pregnancy Contraindication',
+      detail: 'Statin therapy is contraindicated in documented pregnancy.',
+    });
+  }
+  if (age !== null && age < 18 && (isAtorvastatin || isMetformin)) {
+    alerts.push({
+      category: 'Dose Appropriateness',
       severity: 'Moderate',
-      title: 'Pediatric Patient (<18 yrs)',
-      detail: `Patient age ${age} yrs: verify weight-based dosing and pediatric appropriateness.`,
+      title: 'Pediatric Dose Review',
+      detail: `Patient age ${age} yrs: confirm pediatric indication and dosing.`,
     });
   }
 

@@ -1111,86 +1111,111 @@ const AppInner: React.FC = () => {
                       )}
 
                       {current && cfg.stage === 'Counselling' && (
-                        <>
-                          <ApprovedDataCard summary={toApprovedSummary(current)} title="Approved Prescription ? Counselling" />
-                          <div className="space-y-3 rounded-xl border border-[#cfd9d4] bg-white p-4 text-xs">
-                            <p className="font-bold text-[#182422]">Final Stage ? Pharmacist Counselling</p>
-                            <div className="flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCounsellingNotesById((p) => ({
-                                    ...p,
-                                    [current.id]: { status: 'Accepted', notes: cState.notes },
-                                  }))
-                                }
-                                className={`rounded-lg px-3 py-1.5 font-semibold ${
-                                  cState.status === 'Accepted'
-                                    ? 'bg-[#1f6b5b] text-white'
-                                    : 'border border-[#cfd9d4] bg-white text-[#182422]'
-                                }`}
-                              >
-                                Accept Counselling
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCounsellingNotesById((p) => ({
-                                    ...p,
-                                    [current.id]: { status: 'Declined', notes: cState.notes },
-                                  }))
-                                }
-                                className={`rounded-lg px-3 py-1.5 font-semibold ${
-                                  cState.status === 'Declined'
-                                    ? 'bg-rose-700 text-white'
-                                    : 'border border-[#cfd9d4] bg-white text-[#182422]'
-                                }`}
-                              >
-                                Decline Counselling
-                              </button>
-                            </div>
-                            {cState.status === 'Accepted' && (
-                              <textarea
-                                rows={3}
-                                value={cState.notes}
-                                onChange={(e) =>
-                                  setCounsellingNotesById((p) => ({
-                                    ...p,
-                                    [current.id]: { status: 'Accepted', notes: e.target.value },
-                                  }))
-                                }
-                                placeholder="Enter pharmacist counselling notes..."
-                                className="w-full rounded border border-[#c6d1cb] bg-[#f8faf9] p-2.5"
-                              />
-                            )}
-                            <div className="flex justify-end">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const decision: 'Accepted' | 'Declined' =
-                                    cState.status === 'Declined' ? 'Declined' : 'Accepted';
-                                  const msg =
-                                    decision === 'Accepted'
-                                      ? `Patient counselled (${getRecordTx(current)})`
-                                      : `Patient declined counselling (${getRecordTx(current)})`;
-                                  recordAudit(
-                                    getRecordTx(current),
-                                    'Counselling',
-                                    decision === 'Accepted' ? 'Patient Counselled' : 'Patient Declined Counselling',
-                                    cState.notes || 'Completed'
-                                  );
-                                  setRxList((prev) => prev.filter((r) => r.id !== current.id));
-                                  setSelectedId(null);
-                                  notify(`${msg} ? removed from Counselling queue`, 'success');
-                                  setActiveTab('home');
-                                }}
-                                className={GREEN_BTN}
-                              >
-                                Submit Counselling
-                              </button>
-                            </div>
+                        <div className="space-y-3 rounded-xl border border-[#cfd9d4] bg-white p-4 text-xs">
+                          <div className="flex items-center justify-between border-b border-[#e3eae6] pb-2">
+                            <p className="font-bold text-[#182422]">Counselling Template (Short Notes)</p>
+                            <span className="rounded bg-[#e6f3ee] px-2 py-0.5 font-mono font-bold text-[#1f6b5b]">
+                              {getRecordTx(current)}
+                            </span>
                           </div>
-                        </>
+                          <div className="flex flex-wrap gap-1.5">
+                            {[
+                              'Indication & directions reviewed',
+                              'Adherence & missed-dose plan explained',
+                              'Common side effects & red flags reviewed',
+                              'Storage & refill process confirmed',
+                            ].map((snippet) => (
+                              <button
+                                key={snippet}
+                                type="button"
+                                onClick={() =>
+                                  setCounsellingNotesById((p) => {
+                                    const prev = p[current.id] || { status: 'Accepted' as const, notes: '' };
+                                    const nextNotes = prev.notes ? `${prev.notes}; ${snippet}` : snippet;
+                                    return { ...p, [current.id]: { status: 'Accepted', notes: nextNotes } };
+                                  })
+                                }
+                                className="rounded-full border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1 text-[11px] text-[#182422] hover:bg-[#e6f3ee]"
+                              >
+                                + {snippet}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCounsellingNotesById((p) => ({
+                                  ...p,
+                                  [current.id]: { status: 'Accepted', notes: cState.notes },
+                                }))
+                              }
+                              className={`rounded-lg px-3 py-1.5 font-semibold ${
+                                cState.status === 'Accepted'
+                                  ? 'bg-[#1f6b5b] text-white'
+                                  : 'border border-[#cfd9d4] bg-white text-[#182422]'
+                              }`}
+                            >
+                              Accept Counselling
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCounsellingNotesById((p) => ({
+                                  ...p,
+                                  [current.id]: { status: 'Declined', notes: cState.notes },
+                                }))
+                              }
+                              className={`rounded-lg px-3 py-1.5 font-semibold ${
+                                cState.status === 'Declined'
+                                  ? 'bg-rose-700 text-white'
+                                  : 'border border-[#cfd9d4] bg-white text-[#182422]'
+                              }`}
+                            >
+                              Decline Counselling
+                            </button>
+                          </div>
+                          {cState.status === 'Accepted' && (
+                            <textarea
+                              rows={4}
+                              value={cState.notes}
+                              onChange={(e) =>
+                                setCounsellingNotesById((p) => ({
+                                  ...p,
+                                  [current.id]: { status: 'Accepted', notes: e.target.value },
+                                }))
+                              }
+                              placeholder="Short RPh counselling notes..."
+                              className="w-full rounded border border-[#c6d1cb] bg-[#f8faf9] p-2.5"
+                            />
+                          )}
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const decision: 'Accepted' | 'Declined' =
+                                  cState.status === 'Declined' ? 'Declined' : 'Accepted';
+                                const msg =
+                                  decision === 'Accepted'
+                                    ? `Patient counselled (${getRecordTx(current)})`
+                                    : `Patient declined counselling (${getRecordTx(current)})`;
+                                recordAudit(
+                                  getRecordTx(current),
+                                  'Counselling',
+                                  decision === 'Accepted' ? 'Patient Counselled' : 'Patient Declined Counselling',
+                                  cState.notes || 'Completed'
+                                );
+                                setRxList((prev) => prev.filter((r) => r.id !== current.id));
+                                setSelectedId(null);
+                                notify(`${msg} ? removed from Counselling queue`, 'success');
+                                setActiveTab('home');
+                              }}
+                              className={GREEN_BTN}
+                            >
+                              Submit Counselling
+                            </button>
+                          </div>
+                        </div>
                       )}
 
                       {current && cfg.stage !== 'Product Check' && cfg.stage !== 'Counselling' && (
