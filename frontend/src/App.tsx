@@ -12,7 +12,7 @@ import {
 } from './data/samples';
 import { translateSigShorthand } from './utils/sig';
 import { evaluateTherapeuticAppropriateness } from './utils/clinicalEngine';
-import { buildCounsellingTemplate } from './utils/counsellingTemplate';
+import { buildCounsellingTemplate, syncRxToPatientDatabase } from './utils/counsellingTemplate';
 import { verifyFieldsAgainstImage } from './utils/imageVerification';
 import { addTwoYearsIso, computeTotalQty, emptyFields, validateRxFields } from './utils/validation';
 import {
