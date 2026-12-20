@@ -38,7 +38,6 @@ export async function lookupCanadianDin(dinInput: string): Promise<DinLookupResu
     if (res.ok) {
       const data = (await res.json()) as Array<{
         brand_name?: string;
-        drug_identification_number?: string;
         descriptor?: string;
       }>;
       if (Array.isArray(data) && data.length > 0 && data[0].brand_name) {
@@ -52,7 +51,7 @@ export async function lookupCanadianDin(dinInput: string): Promise<DinLookupResu
       }
     }
   } catch {
-    // Fallback to local verified reference when offline or CORS-restricted
+    // Fallback to local Canadian reference if offline or blocked by CORS
   }
 
   const local = LOCAL_DIN_MAP[clean];
@@ -76,20 +75,20 @@ export function renderPrescriptionImageDataUrl(f: RxFields): string {
 
   ctx.fillStyle = '#1e2926';
   ctx.font = 'bold 20px Arial, sans-serif';
-  ctx.fillText('SYNTHETIC PRESCRIPTION — DEMO TEST IMAGE', 56, 70);
+  ctx.fillText('SYNTHETIC PRESCRIPTION - DEMO TEST IMAGE', 56, 70);
   ctx.fillStyle = '#5a6963';
   ctx.font = '14px Arial, sans-serif';
   ctx.fillText(`${f.clinicAddress}  |  Rx: ${f.rxNumber}`, 56, 100);
 
   const lines = [
-    'PATIENT: ' + `${f.patientName}  |  DOB: ${f.dob}`,
-    'PRESCRIBER: ' + `${f.prescriberName}  |  CPSO: ${f.cpsoLicense}`,
-    'PHONE / FAX: ' + `${f.phone}  |  Fax: ${f.fax}`,
-    'MEDICATION: ' + `${f.drugName} ${f.strength} (${f.dosageForm}) — DIN ${f.din}`,
-    'SIG: ' + `${f.sigShorthand}  ->  ${f.sigTranslated}`,
-    'QTY / REFILLS: ' + `Prescribed ${f.prescribedQty}  |  Refills ${f.refills}  |  Tx ${f.txQty}  |  Total ${f.totalQty}`,
-    'SUPPLY / INTERVAL: ' + `${f.daysSupply} days  |  Every ${f.intervalDays} days`,
-    'DATES: ' + `Written ${f.writtenDate}  |  Service ${f.serviceDate}  |  Expiry ${f.expiryDate}`,
+    `PATIENT: ${f.patientName}  |  DOB: ${f.dob}`,
+    `PRESCRIBER: ${f.prescriberName}  |  CPSO: ${f.cpsoLicense}`,
+    `PHONE / FAX: ${f.phone}  |  Fax: ${f.fax}`,
+    `MEDICATION: ${f.drugName} ${f.strength} (${f.dosageForm}) - DIN ${f.din}`,
+    `SIG: ${f.sigShorthand}  ->  ${f.sigTranslated}`,
+    `QTY / REFILLS: Prescribed ${f.prescribedQty}  |  Refills ${f.refills}  |  Tx ${f.txQty}  |  Total ${f.totalQty}`,
+    `SUPPLY / INTERVAL: ${f.daysSupply} days  |  Every ${f.intervalDays} days`,
+    `DATES: Written ${f.writtenDate}  |  Service ${f.serviceDate}  |  Expiry ${f.expiryDate}`,
   ];
 
   ctx.fillStyle = '#1e2926';
@@ -115,7 +114,7 @@ function makeTruth(partial: Omit<RxFields, 'totalQty' | 'expiryDate'>): RxFields
 const RAW_SAMPLES: { id: string; label: string; profile: RxRecord['patientProfile']; truth: RxFields }[] = [
   {
     id: 'rx-maple-1',
-    label: 'Rx #1 — Atorvastatin (30 × 3 = 120)',
+    label: 'Rx #1 - Atorvastatin (30 x 3 = 120)',
     profile: { allergies: ['NKDA'], activeMeds: ['Clarithromycin 500 mg PO BID'], renalNote: 'eGFR 78 mL/min' },
     truth: makeTruth({
       patientName: 'Alex Morgan', dob: '1990-05-14',
@@ -129,7 +128,7 @@ const RAW_SAMPLES: { id: string; label: string; profile: RxRecord['patientProfil
   },
   {
     id: 'rx-stclair-2',
-    label: 'Rx #2 — Amoxicillin (Allergy Flag)',
+    label: 'Rx #2 - Amoxicillin (Allergy Flag)',
     profile: { allergies: ['Penicillin'], activeMeds: ['Salbutamol HFA PRN'], renalNote: 'eGFR >90 mL/min' },
     truth: makeTruth({
       patientName: 'Elena Rostova', dob: '1984-03-12',
@@ -143,7 +142,7 @@ const RAW_SAMPLES: { id: string; label: string; profile: RxRecord['patientProfil
   },
   {
     id: 'rx-harbour-3',
-    label: 'Rx #3 — Metformin ER (60 × 2 = 180)',
+    label: 'Rx #3 - Metformin ER (60 x 2 = 180)',
     profile: { allergies: ['Sulfa'], activeMeds: ['Metformin 500 mg PO BID'], renalNote: 'eGFR 64 mL/min' },
     truth: makeTruth({
       patientName: 'Marcus Chen', dob: '1972-11-28',
