@@ -27,12 +27,15 @@ export interface DataEntryFields {
 
 interface DataEntryFormProps {
   txNumber: string;
+  stageLabel?: string;
+  actionLabel?: string;
+  showActionButton?: boolean;
   fields: DataEntryFields;
   dpdLoading?: boolean;
   dpdStatus?: string;
   onChange: <K extends keyof DataEntryFields>(key: K, value: DataEntryFields[K]) => void;
   onLookupDpd: () => void;
-  onAutoDataEntry: () => void;
+  onAutoAction?: () => void;
   onSubmit: () => void;
   submitLabel?: string;
 }
@@ -46,12 +49,15 @@ export function addTwoYearsDateInput(isoDate: string): string {
 
 export const DataEntryForm: React.FC<DataEntryFormProps> = ({
   txNumber,
+  stageLabel = 'Ontario Data Entry',
+  actionLabel = 'Auto Data Entry',
+  showActionButton = true,
   fields,
   dpdLoading = false,
   dpdStatus,
   onChange,
   onLookupDpd,
-  onAutoDataEntry,
+  onAutoAction,
   onSubmit,
   submitLabel = 'Submit to Data Verification',
 }) => {
@@ -71,15 +77,17 @@ export const DataEntryForm: React.FC<DataEntryFormProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e3eae6] pb-3">
         <div>
           <span className="font-mono text-sm font-bold text-[#1f6b5b]">{txNumber}</span>
-          <span className="ml-2 text-[11px] text-[#5c6d67]">Ontario Data Entry</span>
+          <span className="ml-2 text-[11px] text-[#5c6d67]">{stageLabel}</span>
         </div>
-        <button
-          type="button"
-          onClick={onAutoDataEntry}
-          className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 font-semibold text-[#1f6b5b] hover:bg-[#d4ebe2]"
-        >
-          Auto Data Entry
-        </button>
+        {showActionButton && onAutoAction && (
+          <button
+            type="button"
+            onClick={onAutoAction}
+            className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 font-semibold text-[#1f6b5b] hover:bg-[#d4ebe2]"
+          >
+            {actionLabel}
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

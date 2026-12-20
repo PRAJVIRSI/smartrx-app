@@ -958,6 +958,19 @@ const AppInner: React.FC = () => {
 
                     <DataEntryForm
                       txNumber={getRecordTx(current)}
+                      stageLabel={cfg.title}
+                      showActionButton={
+                        cfg.stage === 'Data Entry' ||
+                        cfg.stage === 'Data Verification' ||
+                        cfg.stage === 'Clinical Verification'
+                      }
+                      actionLabel={
+                        cfg.stage === 'Data Verification'
+                          ? 'Auto Data Verification'
+                          : cfg.stage === 'Clinical Verification'
+                          ? 'Auto Clinical Verification'
+                          : 'Auto Data Entry'
+                      }
                       fields={{
                         patientName: String(f.patientName || ''),
                         dob: String(f.dob || ''),
@@ -979,21 +992,36 @@ const AppInner: React.FC = () => {
                         interval: String(f.interval || ''),
                         serviceDate: String(f.serviceDate || new Date().toISOString().slice(0, 10)),
                         writtenDate: String(f.writtenDate || new Date().toISOString().slice(0, 10)),
-                        expiryDate: String(f.expiryDate || addTwoYearsDateInput(String(f.serviceDate || new Date().toISOString().slice(0, 10)))),
+                        expiryDate: String(
+                          f.expiryDate ||
+                            addTwoYearsDateInput(String(f.serviceDate || new Date().toISOString().slice(0, 10)))
+                        ),
                       }}
                       dpdLoading={dpdLoadingId === current.id}
                       dpdStatus={dpdStatusById[current.id]}
                       onChange={(key, value) => updateField(key, value)}
                       onLookupDpd={handleDpdLookup}
-                      onAutoDataEntry={() => {
+                      onAutoAction={() => {
+                        if (cfg.stage === 'Data Verification') {
+                          const report = verifyFieldsAgainstImage(current.fields, current.groundTruth);
+                          setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
+                          notify('Auto Data Verification completed', 'success');
+                          return;
+                        }
+                        if (cfg.stage === 'Clinical Verification') {
+                          const alerts = runClinicalEngine(current);
+                          notify(`Auto Clinical Verification completed (${alerts.length} alert(s))`, 'success');
+                          return;
+                        }
                         const gt = extractRecordFields({ ...current, fields: current.groundTruth } as RxRecord);
-                        updateField('prescriberName', String(gt.prescriberName || 'Dr. M. Chen, MD'));
-                        updateField('licenseNumber', String(gt.licenseNumber || 'CPSO-84921'));
-                        updateField('prescriberAddress', String(gt.prescriberAddress || '210 Dundas St W, Toronto, ON'));
-                        updateField('prescriberPhone', String(gt.prescriberPhone || '416-555-0142'));
-                        updateField('prescriberFax', String(gt.prescriberFax || '416-555-0143'));
+                        const gtRefills = gt.refills !== undefined && gt.refills !== '' ? Number(gt.refills) : refills;
+                        updateField('prescriberName', String(gt.prescriberName || f.prescriberName || 'Dr. M. Chen, MD'));
+                        updateField('licenseNumber', String(gt.licenseNumber || f.licenseNumber || 'CPSO-84921'));
+                        updateField('prescriberAddress', String(gt.prescriberAddress || f.prescriberAddress || '210 Dundas St W, Toronto, ON'));
+                        updateField('prescriberPhone', String(gt.prescriberPhone || f.prescriberPhone || '416-555-0142'));
+                        updateField('prescriberFax', String(gt.prescriberFax || f.prescriberFax || '416-555-0143'));
                         updateField('prescribedQty', Number(gt.prescribedQty) || prescribedQty || 30);
-                        updateField('refills', Number(gt.refills) || refills || 3);
+                        updateField('refills', Number.isFinite(gtRefills) ? gtRefills : 0);
                         updateField('dispenseQty', Number(gt.dispenseQty) || prescribedQty || 30);
                         updateField('daysSupply', Number(gt.daysSupply) || 30);
                         updateField('interval', String(gt.interval || 'Q12H'));
@@ -1102,24 +1130,7 @@ const AppInner: React.FC = () => {
                                 Complete Counselling
                               </button>
                             </div>
-                          ) : (
-                            cfg.nextStage &&
-                            cfg.nextTab && (
-                              <div className="flex justify-end pt-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    moveStage(current, cfg.nextStage!, `Submitted from ${current.stage}`);
-                                    setSelectedId(current.id);
-                                    setActiveTab(cfg.nextTab!);
-                                  }}
-                                  className={GREEN_BTN}
-                                >
-                                  {cfg.nextLabel}
-                                </button>
-                              </div>
-                            )
-                          )}
+                          ) : null}
                     </div>
                   </div>
                 )}
