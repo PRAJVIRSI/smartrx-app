@@ -8,13 +8,13 @@ export interface BucketMeta {
 }
 
 export const PROMISE_BUCKETS: BucketMeta[] = [
-  { key: 'overdue', label: 'Overdue', shortLabel: 'Overdue', accent: 'text-red-700 bg-red-50 border-red-200' },
+  { key: 'overdue', label: 'Overdue', shortLabel: 'Overdue', accent: 'text-rose-800 bg-rose-100/80 border-rose-300' },
   { key: 'urgent', label: 'Urgent (<=5m)', shortLabel: 'U (5m)', accent: 'text-rose-700 bg-rose-50 border-rose-200' },
-  { key: 'waiter', label: 'Waiter (<=15m)', shortLabel: 'W (15m)', accent: 'text-amber-800 bg-amber-50 border-amber-200' },
-  { key: '1h', label: 'Within 1 hr', shortLabel: '1 hr', accent: 'text-orange-700 bg-orange-50 border-orange-200' },
-  { key: '4h', label: 'Within 4 hrs', shortLabel: '4 hrs', accent: 'text-sky-700 bg-sky-50 border-sky-200' },
-  { key: '12h', label: 'Within 12 hrs', shortLabel: '12 hrs', accent: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
-  { key: '24h', label: 'Within 24 hrs+', shortLabel: '24 hrs', accent: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+  { key: 'waiter', label: 'Waiter (<=15m)', shortLabel: 'W (15m)', accent: 'text-amber-900 bg-amber-100/80 border-amber-300' },
+  { key: '1h', label: 'Within 1 hr', shortLabel: '1 hr', accent: 'text-amber-800 bg-amber-50 border-amber-200' },
+  { key: '4h', label: 'Within 4 hrs', shortLabel: '4 hrs', accent: 'text-slate-700 bg-slate-100 border-slate-300' },
+  { key: '12h', label: 'Within 12 hrs', shortLabel: '12 hrs', accent: 'text-emerald-900 bg-emerald-50/70 border-emerald-200' },
+  { key: '24h', label: 'Within 24 hrs+', shortLabel: '24 hrs', accent: 'text-emerald-800 bg-emerald-50 border-emerald-200' },
 ];
 
 export interface ParsedPromiseTime {
@@ -25,14 +25,6 @@ export interface ParsedPromiseTime {
   label: string;
 }
 
-/**
- * Parses Ontario pharmacy promise-time shorthand:
- *  - "W" or "w" => Waiter 15 mins
- *  - "W30" or "w20" => Waiter 30 / 20 mins (number after W/w is always minutes)
- *  - "5m" / "5M" => 5 mins
- *  - "1h" / "1H" => 1 hour (60 mins)
- *  - "1d" / "1D" => 1 day (1440 mins)
- */
 export function parsePromiseTime(rawInput: string, nowMs: number = Date.now()): ParsedPromiseTime {
   const clean = (rawInput || '').trim().toUpperCase().replace(/\s+/g, '');
 
