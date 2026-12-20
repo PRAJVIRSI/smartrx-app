@@ -57,7 +57,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
       let flags = 0;
       rxList.forEach((rx) => {
-        const bucket = getPromiseBucket(rx.dueAt, nowMs);
+        const bucket = getPromiseBucket(rx.dueAt, nowMs, rx.promiseTimeCode);
         if (m[rx.stage]) {
           m[rx.stage][bucket].push(rx);
           sTotals[rx.stage] += 1;
@@ -243,7 +243,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </div>
           ) : (
             upcomingDue.map((rx) => {
-              const bucket = getPromiseBucket(rx.dueAt, nowMs);
+              const bucket = getPromiseBucket(rx.dueAt, nowMs, rx.promiseTimeCode);
               const meta = PROMISE_BUCKETS.find((b) => b.key === bucket) ?? PROMISE_BUCKETS[6];
               return (
                 <button

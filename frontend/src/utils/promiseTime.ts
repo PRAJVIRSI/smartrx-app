@@ -99,15 +99,26 @@ export function parsePromiseTime(rawInput: string, nowMs: number = Date.now()): 
   return { code, minutesFromNow: minutes, dueAtIso, isWaiter, label };
 }
 
-export function getPromiseBucket(dueAtIso: string | undefined, nowMs: number = Date.now()): PromiseBucket {
-  if (!dueAtIso) return '24h';
-  const diffMin = (new Date(dueAtIso).getTime() - nowMs) / 60_000;
-  if (diffMin < 0) return 'overdue';
-  if (diffMin <= 5) return 'urgent';
-  if (diffMin <= 15) return 'waiter';
-  if (diffMin <= 60) return '1h';
-  if (diffMin <= 240) return '4h';
-  if (diffMin <= 720) return '12h';
+export function getPromiseBucket(
+  dueAtIso: string | undefined,
+  nowMs: number = Date.now(),
+  promiseTimeCode?: string
+): PromiseBucket {
+  const code = (promiseTimeCode || '').trim().toUpperCase();
+  if (!dueAtIso) {
+    if (code === 'U' || /^U[1-5]$/.test(code) || code === '5M') return 'urgent';
+    if (code === 'W' || code === 'W15' || code === '15M') return 'waiter';
+    return '24h';
+  }
+  const diffSec = (new Date(dueAtIso).getTime() - nowMs) / 1000;
+  if (diffSec < 0) return 'overdue';
+  // Allow slight render/clock cushion (up to 5m15s) for explicit U/U5 urgent items
+  const urgentLimitSec = code === 'U' || /^U[1-5]$/.test(code) ? 315 : 305;
+  if (diffSec <= urgentLimitSec) return 'urgent';
+  if (diffSec <= 915) return 'waiter';
+  if (diffSec <= 3600) return '1h';
+  if (diffSec <= 14400) return '4h';
+  if (diffSec <= 43200) return '12h';
   return '24h';
 }
 
