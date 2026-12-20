@@ -3,10 +3,10 @@ import { addTwoYearsIso, computeTotalQty, emptyFields, todayIso } from '../utils
 
 export const DEFAULT_USERS: StaffUser[] = [
   { id: 'u-1', username: 'owner', password: '', pin: '1111', fullName: 'Dr. Anita Sharma, RPh', role: 'Pharmacy Owner', licenseNumber: 'OCP-40219', active: true },
-  { id: 'u-2', username: 'manager', password: '', pin: '2222', fullName: 'Rajvirsinh Purohit, RPh', role: 'Pharmacy Manager', licenseNumber: 'OCP-55108', active: true },
+  { id: 'u-2', username: 'manager', password: '', pin: '2222', fullName: 'Demo Pharmacy Manager', role: 'Pharmacy Manager', licenseNumber: 'OCP-DEMO-1', active: true },
   { id: 'u-3', username: 'rph', password: '', pin: '3333', fullName: 'Sarah Jenkins, RPh', role: 'Pharmacist', licenseNumber: 'OCP-61920', active: true },
   { id: 'u-4', username: 'tech', password: '', pin: '4444', fullName: 'Devon Brooks, RPhT', role: 'Pharmacy Technician', licenseNumber: 'OCP-T-8841', active: true },
-  { id: 'u-5', username: 'assistant', password: '', pin: '5555', fullName: 'Priya Patel', role: 'Pharmacy Assistant', active: true },
+  { id: 'u-5', username: 'assistant', password: '', pin: '5555', fullName: 'Rajvirsinh Purohit', role: 'Pharmacy Assistant', active: true },
   { id: 'u-6', username: 'intern', password: '', pin: '6666', fullName: 'Liam O’Connor', role: 'Pharmacy Intern', licenseNumber: 'OCP-I-3310', active: true },
 ];
 
@@ -207,3 +207,4 @@ export function runClinicalEngine(rx: RxRecord): ClinicalAlert[] {
   }
   return alerts;
 }
+
