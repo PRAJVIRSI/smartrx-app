@@ -89,6 +89,8 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
   onAutoIntake,
   onSubmitToDataEntry,
 }) => {
+  const [promiseDraft, setPromiseDraft] = useState('');
+  const [editingPromise, setEditingPromise] = useState(false);
   const current = items.find((r) => r.id === selectedId) ?? items[0] ?? null;
   const existingTx = items.map((r) => r.txNumber);
 
@@ -98,9 +100,7 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
     onLoadDemo(demoNum, txNumber, imageUrl, { ...DEMO_PRESETS[demoNum].fields });
   };
 
-  const [promiseDraft, setPromiseDraft] = useState('');
-  const [editingPromise, setEditingPromise] = useState(false);
-
+    
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#cfd9d4] bg-white p-4">
@@ -202,7 +202,43 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
         title="Click to change pickup promise time (U, W, W30, 1h, 1d, or date/time)"
         className="cursor-pointer underline decoration-dotted"
       >
+        <>
+      <button
+        type="button"
+        onClick={() => {
+          setPromiseDraft(current.promiseCode || 'W15');
+          setEditingPromise((v: boolean) => !v);
+        }}
+        className="cursor-pointer underline decoration-dotted"
+      >
         {current.promiseCode || 'W15'}
+      </button>
+      {editingPromise && (
+        <span className="ml-2 inline-flex flex-wrap items-center gap-1">
+          <input
+            value={promiseDraft}
+            onChange={(e) => setPromiseDraft(e.target.value)}
+            placeholder="U, W, W30, 2h, 1d"
+            className="w-24 rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-xs text-slate-900"
+          />
+          <input
+            type="datetime-local"
+            onChange={(e) => { if (e.target.value) setPromiseDraft(e.target.value); }}
+            className="rounded border border-slate-300 bg-white px-1 py-0.5 text-xs text-slate-900"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              onUpdatePromiseTime?.(current.id, promiseDraft);
+              setEditingPromise(false);
+            }}
+            className="rounded bg-emerald-700 px-2 py-0.5 text-xs font-semibold text-white"
+          >
+            Set
+          </button>
+        </span>
+      )}
+    </>
       </button>
       {editingPromise && (
         <span className="ml-2 inline-flex items-center gap-1">
