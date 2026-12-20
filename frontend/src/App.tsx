@@ -632,12 +632,12 @@ const App: React.FC = () => {
           <nav className="flex flex-wrap items-center gap-1">
             {(
               [
-                ['workflow', 'Workflow & Entry'],
-                ['pickup', `Pickup (${pickupQueue.length})`],
-                ['kpi', 'Home'],
-                ['audit', `Audit (${auditLog.length})`],
-                ...(isAdmin ? [['users', 'Admin']] : []),
-              ] as [NavTab, string][]
+      ['home', 'Home'],
+      ['workflow', 'Workflow & Entry'],
+      ['pickup', `Pickup (${pickupQueue.length})`],
+      ['audit', `Audit (${auditLog.length})`],
+      ['users', 'Admin'],
+    ] as [NavTab, string][]
             ).map(([id, label]) => (
               <button
                 key={id}
