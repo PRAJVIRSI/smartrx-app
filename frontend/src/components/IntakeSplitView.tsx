@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { parsePromiseTime } from '../utils/promiseTime';
 ﻿import React from 'react';
 import { buildDemoRxDataUrl } from '../utils/ontarioRx';
 
@@ -19,6 +21,7 @@ export interface IntakeRecordItem {
 }
 
 interface IntakeSplitViewProps {
+  onUpdatePromiseTime?: (rxId: string, rawInput: string) => void;
   items: IntakeRecordItem[];
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -81,6 +84,7 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
   onUploadClick,
   onScanClick,
   onLoadDemo,
+  onUpdatePromiseTime,
   onUpdateField,
   onAutoIntake,
   onSubmitToDataEntry,
@@ -93,6 +97,9 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
     const imageUrl = buildDemoRxDataUrl(demoNum, txNumber);
     onLoadDemo(demoNum, txNumber, imageUrl, { ...DEMO_PRESETS[demoNum].fields });
   };
+
+  const [promiseDraft, setPromiseDraft] = useState('');
+  const [editingPromise, setEditingPromise] = useState(false);
 
   return (
     <section className="space-y-4">
@@ -185,7 +192,44 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-sm font-bold text-[#1f6b5b]">{current.txNumber}</span>
                   <span className="rounded bg-[#182422] px-2 py-0.5 text-[11px] font-semibold text-white">
-                    {current.promiseCode || 'W15'}
+                    <>
+      <button
+        type="button"
+        onClick={() => {
+          setPromiseDraft(current.promiseCode || 'W15');
+          setEditingPromise((v: boolean) => !v);
+        }}
+        title="Click to change pickup promise time (U, W, W30, 1h, 1d, or date/time)"
+        className="cursor-pointer underline decoration-dotted"
+      >
+        {current.promiseCode || 'W15'}
+      </button>
+      {editingPromise && (
+        <span className="ml-2 inline-flex items-center gap-1">
+          <input
+            value={promiseDraft}
+            onChange={(e) => setPromiseDraft(e.target.value)}
+            placeholder="U, W30, 2h, 1d"
+            className="w-24 rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-xs text-slate-900"
+          />
+          <input
+            type="datetime-local"
+            onChange={(e) => { if (e.target.value) setPromiseDraft(e.target.value); }}
+            className="rounded border border-slate-300 bg-white px-1 py-0.5 text-xs text-slate-900"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              onUpdatePromiseTime?.(current.id, promiseDraft);
+              setEditingPromise(false);
+            }}
+            className="rounded bg-emerald-700 px-2 py-0.5 text-xs font-semibold text-white"
+          >
+            Set
+          </button>
+        </span>
+      )}
+    </>
                   </span>
                 </div>
                 <button

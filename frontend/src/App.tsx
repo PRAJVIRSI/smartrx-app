@@ -138,11 +138,25 @@ const AppInner: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [nowMs] = useState<number>(() => Date.now());
+  
+  const updateRxPromiseTime = (rxId: string, rawInput: string) => {
+    const parsed = parsePromiseTime(rawInput);
+    setRxList((prev) =>
+      prev.map((r) =>
+        r.id === rxId
+          ? { ...r, promiseTimeCode: parsed.code, dueAt: parsed.dueAtIso }
+          : r
+      )
+    );
+    notify(`Promise time updated to ${parsed.code} (${parsed.label})`, 'success');
+  };
+
   const [promiseTimeInput, setPromiseTimeInput] = useState<string>('W15');
-  const [promiseTimeModal, setPromiseTimeModal] = useState<{ mode: 'Upload' | 'Scan'; open: boolean }>({
-    mode: 'Upload',
-    open: false,
-  });
+  const [promiseTimeModal, setPromiseTimeModal] = useState<{
+      open: boolean;
+      mode: 'Upload' | 'Scan' | 'Demo';
+      demoNum?: 1 | 2 | 3;
+    }>({ open: false, mode: 'Upload' });
   const [scannerOpen, setScannerOpen] = useState<boolean>(false);
   const [scannerError, setScannerError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -414,8 +428,8 @@ const AppInner: React.FC = () => {
       sourceLabel: `Demo ${demoNum}`,
       stage: 'Intake' as WorkflowStage,
       isAutoEntered: false,
-      promiseTimeCode: 'W15',
-      dueAt: new Date(Date.now() + 15 * 60000).toISOString(),
+      promiseTimeCode: parsePromiseTime(promiseTimeInput).code,
+      dueAt: parsePromiseTime(promiseTimeInput).dueAtIso,
       patientProfile: { allergies: ['NKDA'], activeMeds: [], renalNote: 'Pending profile check' },
       groundTruth: {
         ...emptyFields(),
@@ -777,6 +791,7 @@ const AppInner: React.FC = () => {
             onUploadClick={() => uploadRef.current?.click()}
             onScanClick={openScanner}
             onLoadDemo={handleLoadDemoInIntake}
+                onUpdatePromiseTime={updateRxPromiseTime}
             onUpdateField={(id, key, value) => {
               setRxList((prev) =>
                 prev.map((r) =>
@@ -1598,8 +1613,8 @@ const AppInner: React.FC = () => {
                     sourceImageUrl: captured,
                     sourceLabel: 'Scan: Camera_Scan.jpg',
                     stage: 'Intake' as WorkflowStage,
-                    promiseTimeCode: 'W15',
-                    dueAt: new Date(Date.now() + 15 * 60000).toISOString(),
+                    promiseTimeCode: parsePromiseTime(promiseTimeInput).code,
+      dueAt: parsePromiseTime(promiseTimeInput).dueAtIso,
                     alerts: [],
                     history: [],
                     fields: {
