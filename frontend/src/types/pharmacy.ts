@@ -32,3 +32,8 @@ export interface AuditLogEntry {
   actor_role?: string;
   created_at?: string;
 }
+
+export interface TransitionPayload {
+  target_stage: WorkflowStage;
+  reason?: string;
+}
