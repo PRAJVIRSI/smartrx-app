@@ -1,5 +1,6 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { buildDemoRxDataUrl, lookupHealthCanadaDpdByName, translateOntarioSig } from './utils/ontarioRx';
+import { DataEntryForm, addTwoYearsDateInput } from './components/DataEntryForm';
 import { IntakeSplitView, type IntakePatientFields, type IntakeRecordItem } from './components/IntakeSplitView';
 import {
   buildSamplePrescriptions,
@@ -955,182 +956,62 @@ const AppInner: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="space-y-4 rounded-xl border border-[#cfd9d4] bg-white p-4">
-                      {current && (
-                        <>
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e3eae6] pb-3">
-                            <div>
-                              <span className="font-mono text-sm font-bold text-[#1f6b5b]">{getRecordTx(current)}</span>
-                              <span className="ml-2 rounded bg-[#182422] px-2 py-0.5 text-[11px] font-semibold text-white">
-                                {current.promiseTimeCode || 'W15'}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              {cfg.stage === 'Data Entry' && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const gt = extractRecordFields({
-                                      ...current,
-                                      fields: current.groundTruth,
-                                    } as RxRecord);
-                                    updateField('prescribedQty', Number(gt.prescribedQty) || prescribedQty || 30);
-                                    updateField('refills', Number(gt.refills) || refills || 2);
-                                    updateField('dispenseQty', Number(gt.dispenseQty) || prescribedQty || 30);
-                                    updateField('daysSupply', Number(gt.daysSupply) || 30);
-                                    updateField('interval', String(gt.interval || 'BID'));
-                                    if (!f.drugName && gt.drugName) updateField('drugName', String(gt.drugName));
-                                    if (!f.sigShort) updateField('sigShort', String(gt.sigShort || '1 tab PO BID'));
-                                    handleDpdLookup();
-                                  }}
-                                  className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b]"
-                                >
-                                  Auto Data Entry
-                                </button>
-                              )}
-                              {cfg.stage === 'Data Verification' && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const report = verifyFieldsAgainstImage(current.fields, current.groundTruth);
-                                    setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
-                                    notify('Auto Data Verification completed', 'success');
-                                  }}
-                                  className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b]"
-                                >
-                                  Auto Data Verification
-                                </button>
-                              )}
-                              {cfg.stage === 'Clinical Verification' && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const alerts = runClinicalEngine(current);
-                                    notify(`Auto Clinical Verification completed (${alerts.length} alert(s))`, 'success');
-                                  }}
-                                  className="rounded-lg border border-[#1f6b5b] bg-[#e6f3ee] px-3 py-1.5 text-xs font-semibold text-[#1f6b5b]"
-                                >
-                                  Auto Clinical Verification
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-                            <label className="space-y-1">
-                              <span className="font-semibold text-[#5c6d67]">Patient Name</span>
-                              <input
-                                value={String(f.patientName || '')}
-                                onChange={(e) => updateField('patientName', e.target.value)}
-                                className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5"
-                              />
-                            </label>
-                            <label className="space-y-1">
-                              <span className="font-semibold text-[#5c6d67]">DOB</span>
-                              <input
-                                type="date"
-                                value={String(f.dob || '')}
-                                onChange={(e) => updateField('dob', e.target.value)}
-                                className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5"
-                              />
-                            </label>
-                            <label className="space-y-1">
-                              <span className="font-semibold text-[#5c6d67]">Health Card # (Optional)</span>
-                              <input
-                                value={String(f.healthCard || '')}
-                                onChange={(e) => updateField('healthCard', e.target.value)}
-                                className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5"
-                              />
-                            </label>
-                            <label className="space-y-1">
-                              <span className="font-semibold text-[#5c6d67]">Phone Number</span>
-                              <input
-                                value={String(f.phone || '')}
-                                onChange={(e) => updateField('phone', e.target.value)}
-                                className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5"
-                              />
-                            </label>
-                            <label className="space-y-1 sm:col-span-2">
-                              <span className="font-semibold text-[#5c6d67]">Patient Address</span>
-                              <input
-                                value={String(f.address || '')}
-                                onChange={(e) => updateField('address', e.target.value)}
-                                className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5"
-                              />
-                            </label>
-                            <label className="space-y-1">
-                              <span className="font-semibold text-[#5c6d67]">Medication Name</span>
-                              <input
-                                value={String(f.drugName || '')}
-                                onChange={(e) => updateField('drugName', e.target.value)}
-                                className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5"
-                              />
-                            </label>
-                            <div className="space-y-1">
-                              <span className="font-semibold text-[#5c6d67]">DIN (Health Canada DPD)</span>
-                              <div className="flex gap-1.5">
-                                <input
-                                  value={String(f.din || '')}
-                                  onChange={(e) => updateField('din', e.target.value)}
-                                  placeholder="Fetch from DPD"
-                                  className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5 font-mono"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={dpdLoadingId === current.id}
-                                  onClick={handleDpdLookup}
-                                  className="rounded border border-[#1f6b5b] bg-[#e6f3ee] px-2.5 font-semibold text-[#1f6b5b]"
-                                >
-                                  {dpdLoadingId === current.id ? '...' : 'DPD'}
-                                </button>
-                              </div>
-                              {dpdStatusById[current.id] && (
-                                <p className="text-[11px] text-[#5c6d67]">{dpdStatusById[current.id]}</p>
-                              )}
-                            </div>
-                            <label className="space-y-1">
-                              <span className="font-semibold text-[#5c6d67]">SIG Shorthand</span>
-                              <input
-                                value={String(f.sigShort || '')}
-                                onChange={(e) => {
-                                  updateField('sigShort', e.target.value);
-                                  const translated = translateSigShorthand(e.target.value);
-                                  if (translated) updateField('sigTranslated', translated);
-                                }}
-                                className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5"
-                              />
-                            </label>
-                            <div className="space-y-1 rounded bg-[#f3f6f4] p-2">
-                              <span className="font-semibold text-[#5c6d67]">Auto-Translated SIG</span>
-                              <p className="font-medium text-[#182422]">{sigInfo.translated || '—'}</p>
-                            </div>
-                            <label className="space-y-1">
-                              <span className="font-semibold text-[#5c6d67]">Prescribed Qty</span>
-                              <input
-                                type="number"
-                                min={0}
-                                value={prescribedQty}
-                                onChange={(e) => updateField('prescribedQty', Number(e.target.value) || 0)}
-                                className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5"
-                              />
-                            </label>
-                            <label className="space-y-1">
-                              <span className="font-semibold text-[#5c6d67]">Refills</span>
-                              <input
-                                type="number"
-                                min={0}
-                                value={refills}
-                                onChange={(e) => updateField('refills', Number(e.target.value) || 0)}
-                                className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5"
-                              />
-                            </label>
-                            <div className="space-y-1 rounded bg-[#f3f6f4] p-2 sm:col-span-2">
-                              <span className="font-semibold text-[#5c6d67]">Total Qty (Prescribed + Refills)</span>
-                              <p className="font-mono text-sm font-bold text-[#182422]">{totalQty}</p>
-                            </div>
-                          </div>
-
-                          {verificationByRx[current.id] && (
+                    <DataEntryForm
+                      txNumber={getRecordTx(current)}
+                      fields={{
+                        patientName: String(f.patientName || ''),
+                        dob: String(f.dob || ''),
+                        healthCard: String(f.healthCard || ''),
+                        address: String(f.address || ''),
+                        phone: String(f.phone || ''),
+                        prescriberName: String(f.prescriberName || ''),
+                        licenseNumber: String(f.licenseNumber || ''),
+                        prescriberAddress: String(f.prescriberAddress || ''),
+                        prescriberPhone: String(f.prescriberPhone || ''),
+                        prescriberFax: String(f.prescriberFax || ''),
+                        drugName: String(f.drugName || ''),
+                        din: String(f.din || ''),
+                        sigShort: String(f.sigShort || ''),
+                        prescribedQty,
+                        refills,
+                        dispenseQty: Number(f.dispenseQty) || prescribedQty,
+                        daysSupply: Number(f.daysSupply) || 30,
+                        interval: String(f.interval || ''),
+                        serviceDate: String(f.serviceDate || new Date().toISOString().slice(0, 10)),
+                        writtenDate: String(f.writtenDate || new Date().toISOString().slice(0, 10)),
+                        expiryDate: String(f.expiryDate || addTwoYearsDateInput(String(f.serviceDate || new Date().toISOString().slice(0, 10)))),
+                      }}
+                      dpdLoading={dpdLoadingId === current.id}
+                      dpdStatus={dpdStatusById[current.id]}
+                      onChange={(key, value) => updateField(key, value)}
+                      onLookupDpd={handleDpdLookup}
+                      onAutoDataEntry={() => {
+                        const gt = extractRecordFields({ ...current, fields: current.groundTruth } as RxRecord);
+                        updateField('prescriberName', String(gt.prescriberName || 'Dr. M. Chen, MD'));
+                        updateField('licenseNumber', String(gt.licenseNumber || 'CPSO-84921'));
+                        updateField('prescriberAddress', String(gt.prescriberAddress || '210 Dundas St W, Toronto, ON'));
+                        updateField('prescriberPhone', String(gt.prescriberPhone || '416-555-0142'));
+                        updateField('prescriberFax', String(gt.prescriberFax || '416-555-0143'));
+                        updateField('prescribedQty', Number(gt.prescribedQty) || prescribedQty || 30);
+                        updateField('refills', Number(gt.refills) || refills || 3);
+                        updateField('dispenseQty', Number(gt.dispenseQty) || prescribedQty || 30);
+                        updateField('daysSupply', Number(gt.daysSupply) || 30);
+                        updateField('interval', String(gt.interval || 'Q12H'));
+                        if (!f.drugName && gt.drugName) updateField('drugName', String(gt.drugName));
+                        if (!f.sigShort) updateField('sigShort', String(gt.sigShort || '1 tab PO BID'));
+                        handleDpdLookup();
+                      }}
+                      onSubmit={() => {
+                        if (cfg.nextStage && cfg.nextTab) {
+                          moveStage(current, cfg.nextStage, `Submitted from ${current.stage}`);
+                          setSelectedId(current.id);
+                          setActiveTab(cfg.nextTab);
+                        }
+                      }}
+                      submitLabel={cfg.nextLabel || 'Submit to Data Verification'}
+                    />
+                    <div className="space-y-4">
+                      {verificationByRx[current.id] && (
                             <p className="rounded bg-[#f3f6f4] p-2 text-xs text-[#182422]">
                               Verification: {verificationByRx[current.id].passed ? 'PASSED' : 'MISMATCHES DETECTED'} (
                               {verificationByRx[current.id].details.length} item(s))
@@ -1239,8 +1120,6 @@ const AppInner: React.FC = () => {
                               </div>
                             )
                           )}
-                        </>
-                      )}
                     </div>
                   </div>
                 )}
