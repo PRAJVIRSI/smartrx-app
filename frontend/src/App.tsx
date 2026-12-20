@@ -1112,123 +1112,148 @@ const AppInner: React.FC = () => {
                       )}
 
                       {current && cfg.stage === 'Counselling' && (
-                        <div className="space-y-3 rounded-xl border border-[#cfd9d4] bg-white p-4 text-xs">
+                        <div className="space-y-3">
                           {(() => {
-  const tpl = buildCounsellingTemplate(current, rxList);
-  const appendNote = (line: string) =>
-    setCounsellingNotesById((p) => {
-      const prev = p[current.id] || { status: 'Accepted' as const, notes: '' };
-      const next = prev.notes ? (prev.notes.includes(line) ? prev.notes : `${prev.notes}; ${line}`) : line;
-      return { ...p, [current.id]: { status: prev.status || 'Accepted', notes: next } };
-    });
-  return (
-    <>
-      <div className="flex items-start justify-between gap-2 border-b border-[#e3eae6] pb-2">
-        <div>
-          <p className="font-bold text-[#182422]">Counselling Template (Rx + Profile)</p>
-          <p className="text-[11px] text-[#5c6d67]">{tpl.patientSummary}</p>
-          <p className="text-[11px] text-[#5c6d67]">Prior Meds: {tpl.priorMedSummary}</p>
-        </div>
-        <span className="shrink-0 rounded bg-[#e6f3ee] px-2 py-0.5 font-mono font-bold text-[#1f6b5b]">
-          {getRecordTx(current)}
-        </span>
-      </div>
-      <div className="mt-2.5 flex flex-wrap gap-1.5">
-        {tpl.prompts.map((item) => (
-          <button
-            key={item.label}
-            type="button"
-            onClick={() => appendNote(item.note)}
-            className="rounded-full border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1 text-[11px] font-medium text-[#182422] hover:bg-[#e6f3ee]"
-          >
-            + {item.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => appendNote(tpl.prompts.map((p) => p.note).join('; '))}
-          className="rounded-full border border-[#1f6b5b] bg-[#e6f3ee] px-2.5 py-1 text-[11px] font-semibold text-[#1f6b5b] hover:bg-[#d4ebe2]"
-        >
-          Insert All Notes
-        </button>
-      </div>
-    </>
-  );
-})()}
-                          <div className="flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCounsellingNotesById((p) => ({
-                                  ...p,
-                                  [current.id]: { status: 'Accepted', notes: cState.notes },
-                                }))
-                              }
-                              className={`rounded-lg px-3 py-1.5 font-semibold ${
-                                cState.status === 'Accepted'
-                                  ? 'bg-[#1f6b5b] text-white'
-                                  : 'border border-[#cfd9d4] bg-white text-[#182422]'
-                              }`}
-                            >
-                              Accept Counselling
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCounsellingNotesById((p) => ({
-                                  ...p,
-                                  [current.id]: { status: 'Declined', notes: cState.notes },
-                                }))
-                              }
-                              className={`rounded-lg px-3 py-1.5 font-semibold ${
-                                cState.status === 'Declined'
-                                  ? 'bg-rose-700 text-white'
-                                  : 'border border-[#cfd9d4] bg-white text-[#182422]'
-                              }`}
-                            >
-                              Decline Counselling
-                            </button>
-                          </div>
-                          {cState.status === 'Accepted' && (
-                            <textarea
-                              rows={4}
-                              value={cState.notes}
-                              onChange={(e) =>
-                                setCounsellingNotesById((p) => ({
-                                  ...p,
-                                  [current.id]: { status: 'Accepted', notes: e.target.value },
-                                }))
-                              }
-                              placeholder="Short RPh counselling notes..."
-                              className="w-full rounded border border-[#c6d1cb] bg-[#f8faf9] p-2.5"
-                            />
-                          )}
-                          <div className="flex justify-end">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const decision: 'Accepted' | 'Declined' =
-                                  cState.status === 'Declined' ? 'Declined' : 'Accepted';
-                                const msg =
-                                  decision === 'Accepted'
-                                    ? `Patient counselled (${getRecordTx(current)})`
-                                    : `Patient declined counselling (${getRecordTx(current)})`;
-                                recordAudit(
-                                  getRecordTx(current),
-                                  'Counselling',
-                                  decision === 'Accepted' ? 'Patient Counselled' : 'Patient Declined Counselling',
-                                  cState.notes || 'Completed'
-                                );
-                                setRxList((prev) => prev.filter((r) => r.id !== current.id));
-                                setSelectedId(null);
-                                notify(`${msg} ? removed from Counselling queue`, 'success');
-                                setActiveTab('home');
-                              }}
-                              className={GREEN_BTN}
-                            >
-                              Submit Counselling
-                            </button>
-                          </div>
+                            const tpl = buildCounsellingTemplate(current, rxList);
+                            const currentDecision = cState.status;
+                            const currentNotes = cState.notes || '';
+                            const appendNote = (line: string) =>
+                              setCounsellingNotesById((p) => {
+                                const prev = p[current.id] || { status: 'Accepted' as const, notes: '' };
+                                const next = prev.notes
+                                  ? (prev.notes.includes(line) ? prev.notes : `${prev.notes}; ${line}`)
+                                  : line;
+                                return { ...p, [current.id]: { status: 'Accepted', notes: next } };
+                              });
+                            return (
+                              <>
+                                <div className="space-y-2.5 rounded-xl border border-[#cfd9d4] bg-white p-4 text-xs">
+                                  <div className="flex items-start justify-between gap-2 border-b border-[#e3eae6] pb-2">
+                                    <div>
+                                      <p className="font-bold text-[#182422]">Counselling Template (Rx + Profile)</p>
+                                      <p className="text-[11px] text-[#5c6d67]">{tpl.patientSummary}</p>
+                                      <p className="text-[11px] text-[#5c6d67]">Prior Meds: {tpl.priorMedSummary}</p>
+                                    </div>
+                                    <span className="shrink-0 rounded bg-[#e6f3ee] px-2 py-0.5 font-mono font-bold text-[#1f6b5b]">
+                                      {getRecordTx(current)}
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {tpl.prompts.map((item) => (
+                                      <button
+                                        key={item.label}
+                                        type="button"
+                                        onClick={() => appendNote(item.note)}
+                                        className="rounded-full border border-[#cfd9d4] bg-[#f8faf9] px-2.5 py-1 text-[11px] font-medium text-[#182422] hover:bg-[#e6f3ee]"
+                                      >
+                                        + {item.label}
+                                      </button>
+                                    ))}
+                                    <button
+                                      type="button"
+                                      onClick={() => appendNote(tpl.prompts.map((p) => p.note).join('; '))}
+                                      className="rounded-full border border-[#1f6b5b] bg-[#e6f3ee] px-2.5 py-1 text-[11px] font-semibold text-[#1f6b5b] hover:bg-[#d4ebe2]"
+                                    >
+                                      Insert All Notes
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="space-y-3 rounded-xl border border-[#cfd9d4] bg-white p-4 text-xs">
+                                  <div className="flex items-center justify-between">
+                                    <p className="font-bold text-[#182422]">Pharmacist Counselling Decision</p>
+                                    <span className="text-[11px] text-[#5c6d67]">
+                                      {currentDecision === 'Accepted'
+                                        ? 'Accepted ? notes required'
+                                        : currentDecision === 'Declined'
+                                          ? 'Declined ? ready to submit'
+                                          : 'Select Accept or Decline first'}
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setCounsellingNotesById((p) => ({
+                                          ...p,
+                                          [current.id]: { status: 'Accepted', notes: p[current.id]?.notes || '' },
+                                        }))
+                                      }
+                                      className={`rounded-lg px-3 py-1.5 font-semibold ${
+                                        currentDecision === 'Accepted'
+                                          ? 'bg-[#1f6b5b] text-white'
+                                          : 'border border-[#cfd9d4] bg-white text-[#182422]'
+                                      }`}
+                                    >
+                                      Accept Counselling
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setCounsellingNotesById((p) => ({
+                                          ...p,
+                                          [current.id]: { status: 'Declined', notes: p[current.id]?.notes || '' },
+                                        }))
+                                      }
+                                      className={`rounded-lg px-3 py-1.5 font-semibold ${
+                                        currentDecision === 'Declined'
+                                          ? 'bg-rose-700 text-white'
+                                          : 'border border-[#cfd9d4] bg-white text-[#182422]'
+                                      }`}
+                                    >
+                                      Decline Counselling
+                                    </button>
+                                  </div>
+                                  {currentDecision === 'Accepted' && (
+                                    <textarea
+                                      rows={4}
+                                      value={currentNotes}
+                                      onChange={(e) =>
+                                        setCounsellingNotesById((p) => ({
+                                          ...p,
+                                          [current.id]: { status: 'Accepted', notes: e.target.value },
+                                        }))
+                                      }
+                                      placeholder="Enter pharmacist counselling notes (required)..."
+                                      className="w-full rounded border border-[#c6d1cb] bg-[#f8faf9] p-2.5"
+                                    />
+                                  )}
+                                  <div className="flex justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (currentDecision !== 'Accepted' && currentDecision !== 'Declined') {
+                                          notify('Select Accept Counselling or Decline Counselling before submitting.', 'error');
+                                          return;
+                                        }
+                                        if (currentDecision === 'Accepted' && !currentNotes.trim()) {
+                                          notify('Enter pharmacist counselling notes before submitting accepted counselling.', 'error');
+                                          return;
+                                        }
+                                        const msg =
+                                          currentDecision === 'Accepted'
+                                            ? `Patient counselled (${getRecordTx(current)})`
+                                            : `Patient declined counselling (${getRecordTx(current)})`;
+                                        syncRxToPatientDatabase(current);
+                                        recordAudit(
+                                          getRecordTx(current),
+                                          'Counselling',
+                                          currentDecision === 'Accepted' ? 'Patient Counselled' : 'Patient Declined Counselling',
+                                          currentNotes.trim() || 'Declined by patient'
+                                        );
+                                        setRxList((prev) => prev.filter((r) => r.id !== current.id));
+                                        setSelectedId(null);
+                                        notify(`${msg} ? removed from Counselling queue`, 'success');
+                                        setActiveTab('home');
+                                      }}
+                                      className={GREEN_BTN}
+                                    >
+                                      Submit Counselling
+                                    </button>
+                                  </div>
+                                </div>
+                              </>
+                            );
+                          })()}
                         </div>
                       )}
 
