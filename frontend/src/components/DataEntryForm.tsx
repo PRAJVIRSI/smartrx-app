@@ -137,13 +137,16 @@ export const DataEntryForm: React.FC<DataEntryFormProps> = ({
           <span className="font-semibold text-[#5c6d67]">Medication Name</span>
           <input value={fields.drugName} onChange={(e) => onChange('drugName', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" />
         </label>
-        <div className="space-y-1">
+        <label className="space-y-1">
           <span className="font-semibold text-[#5c6d67]">DIN (Auto-fetched on Auto Data Entry)</span>
-          <div className="flex gap-1.5">
-            <input value={fields.din} onChange={(e) => onChange('din', e.target.value)} placeholder="Fetch from DPD" className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5 font-mono" />
-            </div>
-          {dpdStatus && <p className="text-[11px] text-[#5c6d67]">{dpdStatus}</p>}
-        </div>
+          <input
+            value={fields.din}
+            onChange={(e) => onChange('din', e.target.value)}
+            placeholder="Auto-filled by Auto Data Entry"
+            className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5 font-mono"
+          />
+          {dpdStatus && <span className="block text-[11px] text-[#5c6d67]">{dpdStatus}</span>}
+        </label>
 
         <label className="space-y-1">
           <span className="font-semibold text-[#5c6d67]">SIG Shorthand</span>
