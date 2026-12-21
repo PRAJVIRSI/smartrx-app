@@ -324,7 +324,7 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
               </div>
             </div>
 
-            <div className="flex justify-end border-t border-[#e3eae6] pt-3">
+            <div className="flex flex-col gap-3 border-t border-[#e3eae6] pt-3">
                     <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="text-xs font-bold uppercase tracking-wide text-slate-800">
@@ -399,7 +399,7 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
           onUpdatePromiseTime?.(current.id, chosen);
           onSubmitToDataEntry(current.id);
         }}
-        className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+        className="self-end whitespace-nowrap rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
       >
         Submit to Data Entry
       </button>
