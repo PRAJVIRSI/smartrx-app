@@ -40,7 +40,7 @@ const DEMO_PRESETS: Record<1 | 2 | 3, { label: string; fields: IntakePatientFiel
       patientName: 'Priya Patel',
       dob: '1988-04-12',
       healthCard: '',
-      address: '120 Bremner Blvd, Toronto, ON',
+      address: '',
       phone: '',
     },
   },
@@ -306,7 +306,7 @@ export const IntakeSplitView: React.FC<IntakeSplitViewProps> = ({
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="font-semibold text-[#5c6d67]">Phone Number</span>
+                  <span className="font-semibold text-[#5c6d67]">Phone Number (Optional)</span>
                   <input
                     value={current.fields.phone}
                     onChange={(e) => onUpdateField(current.id, 'phone', e.target.value)}

@@ -104,7 +104,7 @@ export const DataEntryForm: React.FC<DataEntryFormProps> = ({
           <input value={fields.healthCard} onChange={(e) => onChange('healthCard', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" />
         </label>
         <label className="space-y-1">
-          <span className="font-semibold text-[#5c6d67]">Phone Number</span>
+          <span className="font-semibold text-[#5c6d67]">Phone Number (Optional)</span>
           <input value={fields.phone} onChange={(e) => onChange('phone', e.target.value)} className="w-full rounded border border-[#c6d1cb] px-2.5 py-1.5" />
         </label>
         <label className="space-y-1 sm:col-span-2">

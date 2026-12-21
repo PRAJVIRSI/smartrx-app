@@ -375,8 +375,8 @@ const AppInner: React.FC = () => {
         prescriberName: 'Dr. M. Chen, MD',
         licenseNumber: 'CPSO-84921',
         prescriberAddress: '210 Dundas St W, Toronto, ON',
-        prescriberPhone: '416-555-0142',
-        prescriberFax: '416-555-0143',
+        prescriberPhone: '',
+        prescriberFax: '',
         drugName: 'Atorvastatin 20mg',
         din: '',
         sigShort: '1 tab PO BID',
@@ -473,7 +473,7 @@ const AppInner: React.FC = () => {
           patientName: String(gt.patientName || cur.patientName || 'Priya Patel'),
           dob: String(gt.dob || cur.dob || '1988-04-12'),
           healthCard: String(gt.healthCard || cur.healthCard || ''),
-          address: String(gt.address || cur.address || '120 Bremner Blvd, Toronto, ON'),
+          address: String(gt.address || cur.address || ''),
           phone: String(gt.phone || cur.phone || ''),
         };
         return { ...item, fields: populated as unknown as RxFields };
