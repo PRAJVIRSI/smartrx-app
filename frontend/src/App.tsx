@@ -771,13 +771,36 @@ const AppInner: React.FC = () => {
             auditCount={auditLog.length}
             nowMs={nowMs}
             onSelectRx={(rxId) => {
+              const rx = rxList.find((r) => r.id === rxId);
               setSelectedId(rxId);
-              setActiveTab('intake');
+              const stageToTab: Record<string, NavTab> = {
+                'Intake': 'intake',
+                'Data Entry': 'data_entry',
+                'Data Verification': 'data_verification',
+                'Clinical Verification': 'clinical_verification',
+                'Adjudication': 'adjudication',
+                'Filling': 'filling',
+                'Product Check': 'product_check',
+                'Pickup': 'pickup',
+                'Counselling': 'counselling',
+              };
+              setActiveTab(rx ? (stageToTab[rx.stage] ?? 'intake') : 'intake');
             }}
             onOpenStage={(stage) => {
               const match = rxList.find((r) => r.stage === stage);
               if (match) setSelectedId(match.id);
-              setActiveTab(stage === 'Intake' ? 'intake' : 'data_entry');
+              const stageToTab: Record<string, NavTab> = {
+                'Intake': 'intake',
+                'Data Entry': 'data_entry',
+                'Data Verification': 'data_verification',
+                'Clinical Verification': 'clinical_verification',
+                'Adjudication': 'adjudication',
+                'Filling': 'filling',
+                'Product Check': 'product_check',
+                'Pickup': 'pickup',
+                'Counselling': 'counselling',
+              };
+              setActiveTab(stageToTab[stage] ?? 'intake');
             }}
             onUploadClick={() => setPromiseTimeModal({ mode: 'Upload', open: true })}
           />
