@@ -470,11 +470,11 @@ const AppInner: React.FC = () => {
         const cur = extractRecordFields(item);
         const populated: Record<string, unknown> = {
           ...cur,
-          patientName: String(gt.patientName || cur.patientName || ''),
-          dob: String(gt.dob || cur.dob || ''),
-          healthCard: String(gt.healthCard || cur.healthCard || ''),
-          address: String(gt.address || cur.address || ''),
-          phone: String(gt.phone || cur.phone || ''),
+          patientName: String(gt.patientName ?? '').trim(),
+          dob: String(gt.dob ?? '').trim(),
+          healthCard: String(gt.healthCard ?? '').trim(),
+          address: String(gt.address ?? '').trim(),
+          phone: String(gt.phone ?? '').trim(),
         };
         return { ...item, fields: populated as unknown as RxFields };
       })
@@ -1370,21 +1370,28 @@ const AppInner: React.FC = () => {
                               }
                               const gt = extractRecordFields({ ...current, fields: current.groundTruth } as RxRecord);
                               const gtRefills =
-                                gt.refills !== undefined && gt.refills !== '' ? Number(gt.refills) : refills;
-                              updateField('prescriberName', String(gt.prescriberName || f.prescriberName || 'Dr. M. Chen, MD'));
-                              updateField('licenseNumber', String(gt.licenseNumber || f.licenseNumber || 'CPSO-84921'));
-                              updateField('prescriberAddress', String(gt.prescriberAddress || f.prescriberAddress || '210 Dundas St W, Toronto, ON'));
-                              updateField('prescriberPhone', String(gt.prescriberPhone || f.prescriberPhone || ''));
-                              updateField('prescriberFax', String(gt.prescriberFax || f.prescriberFax || ''));
-                              updateField('prescribedQty', Number(gt.prescribedQty) || prescribedQty || 30);
+                                gt.refills !== undefined && gt.refills !== '' ? Number(gt.refills) : 0;
+                              const gtQty = Number(gt.prescribedQty ?? gt.dispenseQty ?? 0) || 0;
+                              updateField('patientName', String(gt.patientName ?? '').trim());
+                              updateField('dob', String(gt.dob ?? '').trim());
+                              updateField('healthCard', String(gt.healthCard ?? '').trim());
+                              updateField('address', String(gt.address ?? '').trim());
+                              updateField('phone', String(gt.phone ?? '').trim());
+                              updateField('prescriberName', String(gt.prescriberName ?? '').trim());
+                              updateField('licenseNumber', String(gt.licenseNumber ?? '').trim());
+                              updateField('prescriberAddress', String(gt.prescriberAddress ?? '').trim());
+                              updateField('prescriberPhone', String(gt.prescriberPhone ?? '').trim());
+                              updateField('prescriberFax', String(gt.prescriberFax ?? '').trim());
+                              updateField('prescribedQty', gtQty);
                               updateField('refills', Number.isFinite(gtRefills) ? gtRefills : 0);
-                              updateField('dispenseQty', Number(gt.dispenseQty) || prescribedQty || 30);
-                              updateField('daysSupply', Number(gt.daysSupply) || 30);
-                              updateField('interval', String(gt.interval || 'Q12H'));
-                              const resolvedDrugName = String(f.drugName || gt.drugName || '').trim();
-                              if (!f.drugName && gt.drugName) updateField('drugName', String(gt.drugName));
-                              if (!f.sigShort) updateField('sigShort', String(gt.sigShort || '1 tab PO BID'));
-                              void handleDpdLookup(resolvedDrugName);
+                              updateField('dispenseQty', Number(gt.dispenseQty ?? gtQty) || gtQty);
+                              updateField('daysSupply', Number(gt.daysSupply ?? 0) || 0);
+                              updateField('interval', String(gt.interval ?? '').trim());
+                              if (gt.drugName) updateField('drugName', String(gt.drugName).trim());
+                              if (gt.din) updateField('din', String(gt.din).trim());
+                              if (gt.sigShort) updateField('sigShort', String(gt.sigShort).trim());
+                              const resolvedDrugName = String(gt.drugName ?? f.drugName ?? '').trim();
+                              if (resolvedDrugName) void handleDpdLookup(resolvedDrugName);
                             }}
                             onSubmit={() => {
                               if (cfg.stage === 'Data Verification') {
