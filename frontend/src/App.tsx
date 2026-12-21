@@ -470,8 +470,8 @@ const AppInner: React.FC = () => {
         const cur = extractRecordFields(item);
         const populated: Record<string, unknown> = {
           ...cur,
-          patientName: String(gt.patientName || cur.patientName || 'Priya Patel'),
-          dob: String(gt.dob || cur.dob || '1988-04-12'),
+          patientName: String(gt.patientName || cur.patientName || ''),
+          dob: String(gt.dob || cur.dob || ''),
           healthCard: String(gt.healthCard || cur.healthCard || ''),
           address: String(gt.address || cur.address || ''),
           phone: String(gt.phone || cur.phone || ''),
