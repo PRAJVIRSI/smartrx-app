@@ -473,7 +473,7 @@ const AppInner: React.FC = () => {
           patientName: String(gt.patientName ?? '').trim(),
           dob: String(gt.dob ?? '').trim(),
           healthCard: String(gt.healthCard ?? '').trim(),
-          address: String(gt.address ?? '').trim(),
+          address: (String(gt.address ?? '').trim().toLowerCase() === String(gt.prescriberAddress ?? '').trim().toLowerCase() ? '' : String(gt.address ?? '').trim()),
           phone: String(gt.phone ?? '').trim(),
         };
         return { ...item, fields: populated as unknown as RxFields };
@@ -1375,7 +1375,7 @@ const AppInner: React.FC = () => {
                               updateField('patientName', String(gt.patientName ?? '').trim());
                               updateField('dob', String(gt.dob ?? '').trim());
                               updateField('healthCard', String(gt.healthCard ?? '').trim());
-                              updateField('address', String(gt.address ?? '').trim());
+                              updateField('address', String(gt.address ?? '').trim().toLowerCase() === String(gt.prescriberAddress ?? '').trim().toLowerCase() ? '' : String(gt.address ?? '').trim());
                               updateField('phone', String(gt.phone ?? '').trim());
                               updateField('prescriberName', String(gt.prescriberName ?? '').trim());
                               updateField('licenseNumber', String(gt.licenseNumber ?? '').trim());
