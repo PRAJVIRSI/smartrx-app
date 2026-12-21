@@ -239,7 +239,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         <div className="divide-y divide-slate-100">
           {upcomingDue.length === 0 ? (
             <div className="px-5 py-8 text-center text-sm text-slate-500">
-              No prescriptions in queue yet. Click <strong>Upload Rx</strong> to add one with a promise time.
+              No prescriptions in queue yet. Go to the <strong>Intake</strong> tab to upload a prescription or load a demo prescription.
             </div>
           ) : (
             upcomingDue.map((rx) => {
