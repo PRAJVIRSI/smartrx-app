@@ -39,9 +39,9 @@ const DEMO_PRESETS: Record<1 | 2 | 3, { label: string; fields: IntakePatientFiel
     fields: {
       patientName: 'Priya Patel',
       dob: '1988-04-12',
-      healthCard: '4812-903-411-YM',
+      healthCard: '',
       address: '120 Bremner Blvd, Toronto, ON',
-      phone: '416-555-0181',
+      phone: '',
     },
   },
   2: {
@@ -49,9 +49,9 @@ const DEMO_PRESETS: Record<1 | 2 | 3, { label: string; fields: IntakePatientFiel
     fields: {
       patientName: 'David Kowalski',
       dob: '1975-09-23',
-      healthCard: '9921-440-118-DK',
+      healthCard: '',
       address: '55 Bloor St E, Toronto, ON',
-      phone: '416-555-0182',
+      phone: '',
     },
   },
   3: {
@@ -59,9 +59,9 @@ const DEMO_PRESETS: Record<1 | 2 | 3, { label: string; fields: IntakePatientFiel
     fields: {
       patientName: 'Hannah Singh',
       dob: '1994-01-07',
-      healthCard: '3109-552-884-HS',
+      healthCard: '',
       address: '18 Yonge St, Toronto, ON',
-      phone: '416-555-0183',
+      phone: '',
     },
   },
 };

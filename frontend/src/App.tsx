@@ -472,9 +472,9 @@ const AppInner: React.FC = () => {
           ...cur,
           patientName: String(gt.patientName || cur.patientName || 'Priya Patel'),
           dob: String(gt.dob || cur.dob || '1988-04-12'),
-          healthCard: String(gt.healthCard || cur.healthCard || '4812-903-411-YM'),
+          healthCard: String(gt.healthCard || cur.healthCard || ''),
           address: String(gt.address || cur.address || '120 Bremner Blvd, Toronto, ON'),
-          phone: String(gt.phone || cur.phone || '416-555-0181'),
+          phone: String(gt.phone || cur.phone || ''),
         };
         return { ...item, fields: populated as unknown as RxFields };
       })
@@ -1374,8 +1374,8 @@ const AppInner: React.FC = () => {
                               updateField('prescriberName', String(gt.prescriberName || f.prescriberName || 'Dr. M. Chen, MD'));
                               updateField('licenseNumber', String(gt.licenseNumber || f.licenseNumber || 'CPSO-84921'));
                               updateField('prescriberAddress', String(gt.prescriberAddress || f.prescriberAddress || '210 Dundas St W, Toronto, ON'));
-                              updateField('prescriberPhone', String(gt.prescriberPhone || f.prescriberPhone || '416-555-0142'));
-                              updateField('prescriberFax', String(gt.prescriberFax || f.prescriberFax || '416-555-0143'));
+                              updateField('prescriberPhone', String(gt.prescriberPhone || f.prescriberPhone || ''));
+                              updateField('prescriberFax', String(gt.prescriberFax || f.prescriberFax || ''));
                               updateField('prescribedQty', Number(gt.prescribedQty) || prescribedQty || 30);
                               updateField('refills', Number.isFinite(gtRefills) ? gtRefills : 0);
                               updateField('dispenseQty', Number(gt.dispenseQty) || prescribedQty || 30);
