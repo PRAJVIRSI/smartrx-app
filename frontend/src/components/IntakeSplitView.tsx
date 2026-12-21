@@ -39,7 +39,7 @@ const DEMO_PRESETS: Record<1 | 2 | 3, { label: string; fields: IntakePatientFiel
     fields: {
       patientName: 'Priya Patel',
       dob: '1988-04-12',
-      healthCard: '',
+      healthCard: '4812-903-411-YM',
       address: '',
       phone: '',
     },
@@ -49,7 +49,7 @@ const DEMO_PRESETS: Record<1 | 2 | 3, { label: string; fields: IntakePatientFiel
     fields: {
       patientName: 'David Kowalski',
       dob: '1975-09-23',
-      healthCard: '',
+      healthCard: '9921-440-118-DK',
       address: '55 Bloor St E, Toronto, ON',
       phone: '',
     },
