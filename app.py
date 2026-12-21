@@ -1,3 +1,5 @@
+"""Legacy Streamlit v1 redirect page pointing visitors to SmartRx v2 on Vercel."""
+
 import streamlit as st
 
 st.set_page_config(
