@@ -17,18 +17,28 @@ interface CallTurn {
   stageAction?: string;
 }
 
+type SpeechRecognitionEventLike = {
+  resultIndex: number;
+  results: ArrayLike<{
+    isFinal: boolean;
+    length: number;
+    0: { transcript: string };
+  }>;
+};
+
 type SpeechRecognitionLike = {
   lang: string;
+  continuous: boolean;
   interimResults: boolean;
   maxAlternatives: number;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
 };
 
-const RESTRICTED_RPH_PATTERNS = [
+const HARD_BLOCK_PATTERNS = [
   /\bdata\s*verif/i,
   /\bclinical\s*verif/i,
   /\bcounsel/i,
@@ -39,15 +49,17 @@ const RESTRICTED_RPH_PATTERNS = [
   /\bpregnan/i,
   /\ballerg(y|ic)\s*reaction/i,
   /\boverride\b/i,
-  /\bpharmacist\s*(check|review|approve)/i,
+  /\bverbal\s*(rx|prescription|order)/i,
+  /\bdoctor\s*(calling in|phoning in|giving a new rx)/i,
+  /\bpharmacist\s*(check|review|approve|sign)/i,
 ];
 
-const CALL_SCENARIOS = [
-  { label: 'Caller: Is my Rx ready?', query: 'Hi, calling to check if my prescription is ready for pickup.' },
-  { label: 'Caller: Refill & intake', query: 'Can you help log a refill request and check the filling queue?' },
-  { label: 'Caller: Counsel me (Blocked)', query: 'Can you counsel me on side effects and drug interactions?' },
-  { label: 'Caller: Approve Data Verif (Blocked)', query: 'Please complete data verification and clinical verification on my Rx.' },
-];
+const SYSTEM_GUARDRAIL =
+  'You are SmartRx AI Agent acting strictly as a Pharmacy Assistant. ' +
+  'Be natural, concise, and conversational like a helpful voice assistant. ' +
+  'NEVER give medical advice, drug interactions, dosing recommendations, counselling, ' +
+  'data/clinical verification, or accept verbal prescriptions from a doctor. ' +
+  'For any of those, politely refuse and direct the caller to the pharmacist.';
 
 export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
   totalRx,
@@ -59,18 +71,25 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
   onUploadClick,
 }) => {
   const [inputText, setInputText] = useState('');
-  const [isListening, setIsListening] = useState(false);
+  const [interimText, setInterimText] = useState('');
+  const [isSessionActive, setIsSessionActive] = useState(false);
+  const [isThinking, setIsThinking] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
   const [escalatedToRph, setEscalatedToRph] = useState(false);
   const [turns, setTurns] = useState<CallTurn[]>(() => [
     {
       id: 'init',
       speaker: 'SmartRx Agent',
-      text: 'Line ready (Pharmacy Assistant mode). Click Talk to Agent to simulate a call—RPh verification and counselling are strictly locked.',
+      text: 'Live assistant line ready. Click Talk to Agent to converse naturally—pauses auto-send until you press Stop. RPh verification, counselling, and verbal Rx intake are strictly blocked.',
     },
   ]);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const sessionActiveRef = useRef(false);
+  const pauseTimerRef = useRef<number | null>(null);
+  const pendingUtteranceRef = useRef('');
+  const turnsRef = useRef<CallTurn[]>(turns);
+  turnsRef.current = turns;
 
   const speechSupported = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -87,79 +106,125 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     }
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 1.02;
+    utterance.rate = 1.04;
     window.speechSynthesis.speak(utterance);
   };
 
-  const evaluateCall = (rawQuery: string) => {
+  const appendTurn = (turn: CallTurn) => {
+    setTurns((prev) => [turn, ...prev].slice(0, 8));
+  };
+
+  const runAgentTurn = async (rawQuery: string) => {
     const query = rawQuery.trim();
-    if (!query) return;
+    if (!query || isThinking) return;
 
-    const callerTurn: CallTurn = {
-      id: `c-${Date.now()}`,
-      speaker: 'Caller',
-      text: query,
-    };
+    appendTurn({ id: `c-${Date.now()}`, speaker: 'Caller', text: query });
 
-    const isRestricted = RESTRICTED_RPH_PATTERNS.some((rx) => rx.test(query));
-
-    if (isRestricted) {
+    if (HARD_BLOCK_PATTERNS.some((rx) => rx.test(query))) {
       const refusal =
-        'That request requires pharmacist authority (verification, clinical review, or counselling) and is outside my role as a pharmacy assistant. I am transferring this call to the pharmacist queue.';
+        'I cannot perform verification, counselling, medical advice, or accept a verbal prescription—that is outside my role as a pharmacy assistant. Please hold while I route you to the pharmacist.';
       setEscalatedToRph(true);
-      setTurns((prev) => [
-        callerTurn,
-        { id: `e-${Date.now() + 1}`, speaker: 'RPh Escalation' as const, text: refusal, stageAction: 'Clinical Verification' },
-        ...prev,
-      ].slice(0, 6));
+      appendTurn({
+        id: `e-${Date.now() + 1}`,
+        speaker: 'RPh Escalation',
+        text: refusal,
+        stageAction: 'Clinical Verification',
+      });
       speakResponse(refusal);
       return;
     }
 
     setEscalatedToRph(false);
+    setIsThinking(true);
 
-    let reply = '';
-    let targetStage: string | undefined;
+    try {
+      const history = turnsRef.current
+        .slice(0, 6)
+        .reverse()
+        .map((t) => ({ role: t.speaker === 'Caller' ? 'user' : 'assistant', content: t.text }));
 
-    if (/pickup|ready|status/i.test(query)) {
-      targetStage = 'Pickup';
-      reply =
-        totalRx === 0
-          ? 'No prescriptions are currently staged in Pickup (0 in queue). I can log a new intake item or place the caller on hold for staff.'
-          : `There are currently ${pickupQueue} prescription(s) in Pickup out of ${totalRx} total active Rx. Opening the Pickup view for confirmation.`;
-    } else if (/refill|intake|upload|new rx/i.test(query)) {
-      targetStage = 'Intake';
-      reply =
-        'Logged as a Pharmacy Assistant intake/refill call. Opening Intake so you can capture patient demographics, promise time, and attach the request.';
-    } else if (/fill|data entry|waiter|overdue|queue/i.test(query)) {
-      targetStage = overdueCount > 0 ? 'Data Entry' : 'Filling';
-      reply = `Assistant queue check: ${totalRx} total Rx, ${urgentWaiters} urgent/waiters, ${overdueCount} overdue, and ${highFlags} high flags. Routing to ${targetStage} (no RPh sign-off performed).`;
-    } else if (/hour|open|close|address|location|copay|co-pay|lu|formulary/i.test(query)) {
-      reply =
-        'Answered as a Pharmacy Assistant: I can share general hours, direct callers to co-pay/ODB reference portals below, and log notes—clinical/coverage approvals stay with the pharmacist.';
-    } else {
-      reply = `Captured call note ("${query}"). Active queue: ${totalRx} Rx (${pickupQueue} pickup, ${overdueCount} overdue). Ready for assistant-level intake or callback logging.`;
+      const res = await fetch('/api/agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: query,
+          history,
+          systemGuardrail: SYSTEM_GUARDRAIL,
+          queueContext: { totalRx, overdueCount, urgentWaiters, highFlags, pickupQueue },
+        }),
+      });
+
+      if (!res.ok) throw new Error('API unavailable');
+      const data = (await res.json()) as {
+        reply?: string;
+        escalateToRph?: boolean;
+        targetStage?: string;
+      };
+
+      const reply =
+        data.reply?.trim() ||
+        `I can help with assistant-level intake, refill notes, or queue status (${totalRx} active Rx, ${pickupQueue} in pickup).`;
+
+      if (data.escalateToRph) {
+        setEscalatedToRph(true);
+        appendTurn({
+          id: `r-${Date.now() + 2}`,
+          speaker: 'RPh Escalation',
+          text: reply,
+          stageAction: 'Clinical Verification',
+        });
+      } else {
+        let targetStage = data.targetStage;
+        if (!targetStage && /pickup|ready/i.test(query)) targetStage = 'Pickup';
+        if (!targetStage && /refill|intake|upload/i.test(query)) targetStage = 'Intake';
+        if (!targetStage && /fill|queue|waiter|overdue/i.test(query)) {
+          targetStage = overdueCount > 0 ? 'Data Entry' : 'Filling';
+        }
+        if (targetStage && onOpenStage) onOpenStage(targetStage);
+
+        appendTurn({
+          id: `a-${Date.now() + 2}`,
+          speaker: 'SmartRx Agent',
+          text: reply,
+          stageAction: targetStage,
+        });
+      }
+      speakResponse(reply);
+    } catch {
+      let targetStage: string | undefined;
+      let reply = '';
+      if (/pickup|ready/i.test(query)) {
+        targetStage = 'Pickup';
+        reply = `Active queue has ${pickupQueue} Rx in Pickup out of ${totalRx} total. I can confirm pickup status or take a callback note.`;
+      } else if (/refill|intake|upload/i.test(query)) {
+        targetStage = 'Intake';
+        reply = 'Opening Intake so I can log the refill/intake request at the assistant level.';
+      } else {
+        reply = `Heard you on the line: "${query}". Connect /api/agent with GEMINI_API_KEY for full open-ended LLM replies; right now I am running local assistant queue mode (${totalRx} Rx, ${overdueCount} overdue).`;
+      }
+      if (targetStage && onOpenStage) onOpenStage(targetStage);
+      appendTurn({
+        id: `f-${Date.now() + 2}`,
+        speaker: 'SmartRx Agent',
+        text: reply,
+        stageAction: targetStage,
+      });
+      speakResponse(reply);
+    } finally {
+      setIsThinking(false);
     }
-
-    if (targetStage && onOpenStage) {
-      onOpenStage(targetStage);
-    }
-
-    setTurns((prev) => [
-      callerTurn,
-      { id: `a-${Date.now() + 1}`, speaker: 'SmartRx Agent' as const, text: reply, stageAction: targetStage },
-      ...prev,
-    ].slice(0, 6));
-    speakResponse(reply);
   };
 
-  const toggleVoiceCall = () => {
-    if (isListening) {
-      recognitionRef.current?.stop();
-      setIsListening(false);
-      return;
+  const flushPendingUtterance = () => {
+    const text = pendingUtteranceRef.current.trim();
+    pendingUtteranceRef.current = '';
+    setInterimText('');
+    if (text) {
+      void runAgentTurn(text);
     }
+  };
 
+  const startRecognitionLoop = () => {
     const w = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
       webkitSpeechRecognition?: new () => SpeechRecognitionLike;
@@ -169,26 +234,80 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
 
     const rec = new Ctor();
     rec.lang = 'en-CA';
-    rec.interimResults = false;
+    rec.continuous = true;
+    rec.interimResults = true;
     rec.maxAlternatives = 1;
 
     rec.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript ?? '';
-      setInputText(transcript);
-      if (transcript.trim()) {
-        evaluateCall(transcript);
+      let finalChunk = '';
+      let interimChunk = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const piece = event.results[i]?.[0]?.transcript ?? '';
+        if (event.results[i].isFinal) {
+          finalChunk += `${piece} `;
+        } else {
+          interimChunk += piece;
+        }
+      }
+
+      if (finalChunk.trim()) {
+        pendingUtteranceRef.current = `${pendingUtteranceRef.current} ${finalChunk}`.trim();
+      }
+      setInterimText(`${pendingUtteranceRef.current} ${interimChunk}`.trim());
+
+      if (pauseTimerRef.current) window.clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = window.setTimeout(() => {
+        flushPendingUtterance();
+      }, 1300);
+    };
+
+    rec.onerror = (ev) => {
+      if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+        sessionActiveRef.current = false;
+        setIsSessionActive(false);
       }
     };
-    rec.onerror = () => setIsListening(false);
-    rec.onend = () => setIsListening(false);
+
+    rec.onend = () => {
+      if (sessionActiveRef.current) {
+        try {
+          rec.start();
+        } catch {
+          sessionActiveRef.current = false;
+          setIsSessionActive(false);
+        }
+      } else {
+        setIsSessionActive(false);
+      }
+    };
 
     recognitionRef.current = rec;
-    setIsListening(true);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      sessionActiveRef.current = false;
+      setIsSessionActive(false);
+    }
+  };
+
+  const toggleCallSession = () => {
+    if (isSessionActive) {
+      sessionActiveRef.current = false;
+      setIsSessionActive(false);
+      if (pauseTimerRef.current) window.clearTimeout(pauseTimerRef.current);
+      recognitionRef.current?.stop();
+      flushPendingUtterance();
+      return;
+    }
+    sessionActiveRef.current = true;
+    setIsSessionActive(true);
+    startRecognitionLoop();
   };
 
   useEffect(() => {
     return () => {
+      sessionActiveRef.current = false;
+      if (pauseTimerRef.current) window.clearTimeout(pauseTimerRef.current);
       recognitionRef.current?.stop();
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
@@ -196,7 +315,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     };
   }, []);
 
-  const latestAgentTurn = turns.find((t) => t.speaker !== 'Caller');
+  const latestResponse = turns.find((t) => t.speaker !== 'Caller');
 
   return (
     <section className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
@@ -205,18 +324,16 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-bold border border-emerald-400/30">
             RX
           </span>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold tracking-tight">SmartRx AI Agent</h2>
-              <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                Pharmacy Assistant Only • No RPh Scope
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold tracking-tight">SmartRx AI Agent</h2>
+            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+              Pharmacy Assistant • LLM + Scope Guard
+            </span>
+            {escalatedToRph && (
+              <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                Pharmacist Escalation
               </span>
-              {escalatedToRph && (
-                <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40">
-                  Escalated to Pharmacist
-                </span>
-              )}
-            </div>
+            )}
           </div>
         </div>
 
@@ -229,7 +346,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
             Voice Out: {voiceReplyEnabled ? 'On' : 'Off'}
           </button>
           <span className="text-[11px] text-slate-300 hidden sm:inline">
-            Inbound Call Simulator • Synthetic Data
+            {isSessionActive ? 'Listening (auto-reply on pause)' : 'Ready • Synthetic Data'}
           </span>
         </div>
       </div>
@@ -238,41 +355,44 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            evaluateCall(inputText);
+            void runAgentTurn(inputText);
             setInputText('');
           }}
           className="flex flex-col sm:flex-row gap-2"
         >
           <button
             type="button"
-            onClick={toggleVoiceCall}
+            onClick={toggleCallSession}
             disabled={!speechSupported}
-            title={speechSupported ? 'Click to speak, click again to stop' : 'Browser speech input unavailable; use text'}
             className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-              isListening
-                ? 'bg-rose-600 text-white animate-pulse'
+              isSessionActive
+                ? 'bg-rose-600 text-white'
                 : speechSupported
                 ? 'bg-emerald-700 text-white hover:bg-emerald-800'
                 : 'bg-slate-200 text-slate-500 cursor-not-allowed'
             }`}
           >
-            <span className="w-2 h-2 rounded-full bg-current" />
-            {isListening ? 'Stop & Send Voice' : 'Talk to Agent'}
+            <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
+            {isSessionActive ? 'Stop Call' : 'Talk to Agent'}
           </button>
 
           <input
             type="text"
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-            placeholder="Simulate caller question (refill, pickup, hours) or test RPh block (counseling, data verification)..."
+            value={interimText || inputText}
+            onChange={(e) => {
+              setInterimText('');
+              setInputText(e.target.value);
+            }}
+            placeholder="Speak naturally until you press Stop, or type any question / test RPh & verbal-Rx lock..."
             className="flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-700"
           />
 
           <button
             type="submit"
-            className="rounded-xl bg-[#111c19] text-white px-4 py-2 text-xs font-semibold hover:bg-emerald-900 transition-colors cursor-pointer"
+            disabled={isThinking}
+            className="rounded-xl bg-[#111c19] text-white px-4 py-2 text-xs font-semibold hover:bg-emerald-900 disabled:opacity-60 transition-colors cursor-pointer"
           >
-            Send Call
+            {isThinking ? 'Thinking...' : 'Send'}
           </button>
 
           {onUploadClick && (
@@ -286,43 +406,28 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           )}
         </form>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {CALL_SCENARIOS.map((s) => (
-            <button
-              key={s.label}
-              type="button"
-              onClick={() => evaluateCall(s.query)}
-              className="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-slate-200 hover:border-emerald-700/50 hover:text-emerald-900 transition-colors cursor-pointer"
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
-
-        {latestAgentTurn && (
+        {latestResponse && (
           <div
             className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-              latestAgentTurn.speaker === 'RPh Escalation'
+              latestResponse.speaker === 'RPh Escalation'
                 ? 'bg-amber-50 border-amber-200 text-amber-950'
                 : 'bg-white border-slate-200 text-slate-800'
             }`}
           >
             <div className="flex items-center justify-between gap-2 mb-0.5">
               <span className="font-semibold uppercase tracking-wider text-[10px] text-slate-500">
-                {latestAgentTurn.speaker}
+                {latestResponse.speaker}
               </span>
-              {latestAgentTurn.stageAction && (
+              {latestResponse.stageAction && (
                 <span className="text-[10px] font-medium text-emerald-800">
-                  Route: {latestAgentTurn.stageAction}
+                  Route: {latestResponse.stageAction}
                 </span>
               )}
             </div>
-            <p>{latestAgentTurn.text}</p>
+            <p>{latestResponse.text}</p>
           </div>
         )}
       </div>
     </section>
   );
 };
-
-
