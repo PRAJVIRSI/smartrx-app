@@ -6,18 +6,20 @@ interface ReferenceCard {
   title: string;
   description: string;
   url: string;
+  primaryLabel?: string;
   secondaryUrl?: { label: string; url: string };
   accent: string;
 }
 
 const REFERENCE_CARDS: ReferenceCard[] = [
   {
-    id: 'claimsecure-innovicares',
-    badge: 'Co-Pay & Third Party',
-    title: 'ClaimSecure & InnoviCares',
-    description: 'Adjudication portals, patient co-pay assistance cards, and brand-name coverage lookups.',
+    id: 'innovicares-rxhelp',
+    badge: 'Co-Pay & Savings',
+    title: 'InnoviCares & RxHelp',
+    description: 'Patient co-pay assistance cards and brand-name savings lookups for eligible prescriptions.',
     url: 'https://www.innovicares.ca/',
-    secondaryUrl: { label: 'ClaimSecure', url: 'https://www.claimsecure.com/' },
+    primaryLabel: 'InnoviCares',
+    secondaryUrl: { label: 'RxHelp', url: 'https://rxhelp.ca/en' },
     accent: 'border-l-blue-500',
   },
   {
@@ -37,27 +39,28 @@ const REFERENCE_CARDS: ReferenceCard[] = [
     accent: 'border-l-indigo-500',
   },
   {
-    id: 'drug-shortages',
-    badge: 'Supply Status',
-    title: 'Drug Shortages Canada',
-    description: 'Live national shortage reports, estimated resupply dates, and discontinuations.',
-    url: 'https://www.drugshortagescanada.ca/',
+    id: 'drug-product-database',
+    badge: 'Health Canada',
+    title: 'Drug Product Database',
+    description: 'Official DIN lookup, active ingredients, drug status, and approved Canadian product monographs.',
+    url: 'https://health-products.canada.ca/dpd-bdpp/',
     accent: 'border-l-amber-500',
   },
   {
-    id: 'ocp-portal',
-    badge: 'Regulatory',
-    title: 'OCP Portal',
-    description: 'Ontario College of Pharmacists registrant directory, practice standards, and bylaws.',
-    url: 'https://www.ocpinfo.com/',
+    id: 'cpso-lookup',
+    badge: 'Prescriber Lookup',
+    title: 'CPSO Find a Doctor',
+    description: 'Verify Ontario prescriber registration, CPSO license numbers, status, and practice location.',
+    url: 'https://www.cpso.on.ca/',
     accent: 'border-l-slate-500',
   },
   {
-    id: 'rxhelp-one',
-    badge: 'Patient Savings',
-    title: 'RxHelp ONE',
-    description: 'Manufacturer co-pay support cards to lower out-of-pocket costs for eligible prescriptions.',
-    url: 'https://www.rxhelpone.com/',
+    id: 'pediatric-dosing',
+    badge: 'Clinical Calculator',
+    title: 'Pediatric Dosing Calculator',
+    description: 'Quick weight-based pediatric dosing verification for common oral suspensions and liquids.',
+    url: 'https://www.mdcalc.com/',
+    primaryLabel: 'Open Calculator',
     accent: 'border-l-cyan-500',
   },
 ];
@@ -71,7 +74,7 @@ export const ReferenceCardsSection: React.FC = () => {
             Pharmacy Reference Portals
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Direct access to billing, formulary, shortage, and regulatory tools
+            Direct access to co-pay cards, formulary, DPD, prescriber lookup, and dosing tools
           </p>
         </div>
         <span className="text-xs font-medium text-slate-600 bg-white px-2.5 py-1 rounded-md border border-slate-200 shadow-sm">
@@ -109,7 +112,7 @@ export const ReferenceCardsSection: React.FC = () => {
                 rel="noopener noreferrer"
                 className="text-xs font-medium text-emerald-700 hover:text-emerald-900 hover:underline"
               >
-                {card.secondaryUrl ? 'Open InnoviCares' : 'Open Portal'}
+                {card.primaryLabel ?? 'Open Portal'}
               </a>
               {card.secondaryUrl && (
                 <>
