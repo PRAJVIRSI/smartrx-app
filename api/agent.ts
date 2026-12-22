@@ -124,7 +124,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   ];
 
   try {
-    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     const upstream = await fetch(endpoint, {
@@ -176,3 +176,4 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Agent request failed' }));
   }
 }
+
