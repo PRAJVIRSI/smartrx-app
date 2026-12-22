@@ -91,45 +91,15 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   return (
     <div className="w-full space-y-5">
-      {/* Top KPI Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div className="rounded-xl bg-emerald-950 text-white p-4 shadow-sm border border-emerald-900">
-          <div className="text-xs font-medium uppercase tracking-wider text-emerald-200">
-            Total Daily Rx
-          </div>
-          <div className="mt-1 text-3xl font-bold tabular-nums">{rxList.length}</div>
-        </div>
-        <div className="rounded-xl bg-white p-4 shadow-sm border border-red-200">
-          <div className="text-xs font-semibold uppercase tracking-wider text-red-700">
-            Overdue
-          </div>
-          <div className="mt-1 text-3xl font-bold tabular-nums text-red-700">{overdueCount}</div>
-        </div>
-        <div className="rounded-xl bg-white p-4 shadow-sm border border-amber-200">
-          <div className="text-xs font-semibold uppercase tracking-wider text-amber-800">
-            Urgent / Waiters
-          </div>
-          <div className="mt-1 text-3xl font-bold tabular-nums text-amber-700">{urgentWaiters}</div>
-        </div>
-        <div className="rounded-xl bg-white p-4 shadow-sm border border-slate-200">
-          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            High Flags
-          </div>
-          <div className="mt-1 text-3xl font-bold tabular-nums text-rose-700">{highFlags}</div>
-        </div>
-        <div className="rounded-xl bg-white p-4 shadow-sm border border-slate-200">
-          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Pickup Queue
-          </div>
-          <div className="mt-1 text-3xl font-bold tabular-nums text-emerald-700">{pickupQueue}</div>
-        </div>
-        <div className="rounded-xl bg-white p-4 shadow-sm border border-slate-200">
-          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Audit Events
-          </div>
-          <div className="mt-1 text-3xl font-bold tabular-nums text-slate-900">{auditCount}</div>
-        </div>
-      </div>
+      <SmartRxVoiceAgentBar
+        totalRx={rxList.length}
+        overdueCount={overdueCount}
+        urgentWaiters={urgentWaiters}
+        highFlags={highFlags}
+        pickupQueue={pickupQueue}
+        onOpenStage={onOpenStage}
+        onUploadClick={onUploadClick}
+      />
 
       {/* Main Queue Matrix: Total Daily Rx (top-left) | Time Buckets | Stages as rows */}
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
