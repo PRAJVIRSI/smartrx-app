@@ -78,12 +78,13 @@ function pickNaturalVoice(): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
 
+  const femaleHint = /female|aria|jenny|ava|clara|samantha|victoria|karen|moira|tessa|zira|susan|natasha|libby/i;
   const matchers = [
-    (v: SpeechSynthesisVoice) => /natural|neural/i.test(v.name) && /^en-(CA|US|GB)/i.test(v.lang),
-    (v: SpeechSynthesisVoice) => /google (us|uk) english/i.test(v.name),
-    (v: SpeechSynthesisVoice) => /microsoft (aria|jenny|ava|clara|liam|guy)/i.test(v.name),
-    (v: SpeechSynthesisVoice) => /^en-CA/i.test(v.lang),
-    (v: SpeechSynthesisVoice) => /^en-US/i.test(v.lang),
+    (v: SpeechSynthesisVoice) => /natural|neural/i.test(v.name) && femaleHint.test(v.name) && /^en-(CA|US|GB)/i.test(v.lang),
+    (v: SpeechSynthesisVoice) => femaleHint.test(v.name) && /^en-(CA|US|GB)/i.test(v.lang),
+    (v: SpeechSynthesisVoice) => /google uk english female|google us english/i.test(v.name),
+    (v: SpeechSynthesisVoice) => /^en-CA/i.test(v.lang) && !/male|guy|liam|ryan|george/i.test(v.name),
+    (v: SpeechSynthesisVoice) => /^en-US/i.test(v.lang) && !/male|guy|liam|ryan|george/i.test(v.name),
   ];
 
   for (const fn of matchers) {
@@ -132,6 +133,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
   const voiceReplyRef = useRef(true);
   const requestSeqRef = useRef(0);
   const pendingUtteranceRef = useRef('');
+  const wakeGreetingAtRef = useRef(0);
   const turnsRef = useRef<CallTurn[]>(turns);
 
   turnsRef.current = turns;
@@ -263,7 +265,10 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           setEscalatedToRph(true);
           appendTurn({ id: `r-${Date.now()}-${seq}`, speaker: 'RPh Escalation', text: reply });
         } else {
-          if (data.targetStage && onOpenStage) onOpenStage(data.targetStage);
+          const blockedStages = new Set(['Data Verification', 'Clinical Verification', 'Product Check', 'Counselling']);
+          if (data.targetStage && !blockedStages.has(data.targetStage) && onOpenStage) {
+            onOpenStage(data.targetStage);
+          }
           appendTurn({
             id: `a-${Date.now()}-${seq}`,
             speaker: 'SmartRx Agent',
@@ -347,20 +352,23 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       }
 
       if (!sessionActiveRef.current && wakeWordRef.current) {
-        if (WAKE_WORD_REGEX.test(combinedLive)) {
+        const now = Date.now();
+        if (WAKE_WORD_REGEX.test(combinedLive) && now - wakeGreetingAtRef.current > 2500) {
+          wakeGreetingAtRef.current = now;
           sessionActiveRef.current = true;
           setIsSessionActive(true);
           pendingUtteranceRef.current = '';
           setInterimText('');
+          stopSpeechNow();
 
           const afterWake = combinedLive.replace(WAKE_WORD_REGEX, '').trim();
           if (afterWake.length > 3) {
             pendingUtteranceRef.current = afterWake;
             if (pauseTimerRef.current !== null) window.clearTimeout(pauseTimerRef.current);
-            pauseTimerRef.current = window.setTimeout(() => flushPendingUtterance(), 950);
+            pauseTimerRef.current = window.setTimeout(() => flushPendingUtterance(), 800);
           } else {
             const greeting = "Hi, SmartRx Assistant here. How can I help?";
-            appendTurn({ id: `w-${Date.now()}`, speaker: 'SmartRx Agent', text: greeting });
+            appendTurn({ id: `w-${now}`, speaker: 'SmartRx Agent', text: greeting });
             speakRef.current(greeting);
           }
         }
@@ -454,8 +462,8 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       const utterance = new SpeechSynthesisUtterance(text);
       const voice = pickNaturalVoice();
       if (voice) utterance.voice = voice;
-      utterance.rate = 1.12;
-      utterance.pitch = 1.02;
+      utterance.rate = 1.0;
+      utterance.pitch = 1.08;
 
       let completed = false;
       const finishSpeech = () => {
@@ -676,3 +684,4 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     </section>
   );
 };
+

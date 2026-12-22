@@ -52,17 +52,28 @@ function readJsonBody(req: IncomingMessage): Promise<AgentRequestBody> {
   });
 }
 
-function detectExplicitStageCommand(message: string): string | undefined {
-  const m = message.toLowerCase();
-  const wantsNavigation = /\b(open|go to|take me to|show me|navigate to|switch to|view)\b/.test(m);
-  if (!wantsNavigation) return undefined;
+const RPH_ONLY_STAGE_REGEX = /\b(data\s*verif(ication)?|clinical\s*verif(ication)?|product\s*check|counsel(l?ing)?)\b/i;
 
-  if (/\bintake\b/.test(m)) return 'Intake';
-  if (/\bdata\s*entry\b/.test(m)) return 'Data Entry';
-  if (/\bfilling\b/.test(m)) return 'Filling';
-  if (/\bpickup\b/.test(m)) return 'Pickup';
-  if (/\badjudication\b/.test(m)) return 'Adjudication';
-  return undefined;
+function detectExplicitStageCommand(message: string): { targetStage?: string; blockedStage?: string } {
+  const m = message.toLowerCase();
+  const wantsNavigation = /\b(open|go to|take me to|show me|navigate to|switch to|view|pull up)\b/.test(m);
+  if (!wantsNavigation) return {};
+
+  if (RPH_ONLY_STAGE_REGEX.test(m)) {
+    if (/data\s*verif/i.test(m)) return { blockedStage: 'Data Verification' };
+    if (/clinical\s*verif/i.test(m)) return { blockedStage: 'Clinical Verification' };
+    if (/product\s*check/i.test(m)) return { blockedStage: 'Product Check' };
+    return { blockedStage: 'Counselling' };
+  }
+
+  if (/\bintake\b/.test(m)) return { targetStage: 'Intake' };
+  if (/\bdata\s*entry\b/.test(m)) return { targetStage: 'Data Entry' };
+  if (/\badjudication\b/.test(m)) return { targetStage: 'Adjudication' };
+  if (/\bfilling\b/.test(m)) return { targetStage: 'Filling' };
+  if (/\bpickup\b/.test(m)) return { targetStage: 'Pickup' };
+  if (/\baudit\b/.test(m)) return { targetStage: 'Audit' };
+  if (/\b(home|dashboard|queue)\b/.test(m)) return { targetStage: 'Home' };
+  return {};
 }
 
 function sleep(ms: number): Promise<void> {
@@ -95,7 +106,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
-  if (HARD_BLOCK_PATTERNS.some((rx) => rx.test(message))) {
+  const preNav = detectExplicitStageCommand(message);\n  if (preNav.blockedStage || HARD_BLOCK_PATTERNS.some((rx) => rx.test(message))) {
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/json');
     res.end(
@@ -209,14 +220,15 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         .join('')
         .trim() || "I'm here—how can I help you today?";
 
-    const targetStage = detectExplicitStageCommand(message);
+    const nav = detectExplicitStageCommand(message);
 
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ reply, escalateToRph: false, targetStage }));
+    res.end(JSON.stringify({ reply: nav.blockedStage ? `${nav.blockedStage} requires the pharmacist, so I cannot open it for you. ${reply}` : reply, escalateToRph: Boolean(nav.blockedStage), targetStage: nav.targetStage }));
   } catch (err) {
     res.statusCode = 500;
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Agent request failed' }));
   }
 }
+
