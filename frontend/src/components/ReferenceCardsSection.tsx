@@ -64,17 +64,17 @@ const REFERENCE_CARDS: ReferenceCard[] = [
 
 export const ReferenceCardsSection: React.FC = () => {
   return (
-    <section className="w-full py-6">
-      <div className="flex items-center justify-between mb-4">
+    <section className="w-full py-2">
+      <div className="flex items-center justify-between mb-3">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">
+          <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
             Pharmacy Reference Portals
-          </h2>
+          </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             Direct access to billing, formulary, shortage, and regulatory tools
           </p>
         </div>
-        <span className="text-xs font-medium text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200">
+        <span className="text-xs font-medium text-slate-600 bg-white px-2.5 py-1 rounded-md border border-slate-200 shadow-sm">
           6 Quick Links
         </span>
       </div>
@@ -83,10 +83,10 @@ export const ReferenceCardsSection: React.FC = () => {
         {REFERENCE_CARDS.map((card) => (
           <div
             key={card.id}
-            className={`group bg-white rounded-lg border border-slate-200 border-l-4 ${card.accent} p-4 shadow-sm hover:shadow-md hover:border-slate-300 transition-all flex flex-col justify-between`}
+            className={`group bg-white rounded-xl border border-slate-200 border-l-4 ${card.accent} p-4 shadow-sm hover:shadow-md hover:border-slate-300 transition-all flex flex-col justify-between`}
           >
             <div>
-              <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   {card.badge}
                 </span>
@@ -94,20 +94,20 @@ export const ReferenceCardsSection: React.FC = () => {
                   &#8599;
                 </span>
               </div>
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h4 className="text-sm font-semibold text-slate-900">
                 {card.title}
-              </h3>
-              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+              </h4>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
                 {card.description}
               </p>
             </div>
 
-            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-3">
+            <div className="mt-3.5 pt-3 border-t border-slate-100 flex items-center gap-3">
               <a
                 href={card.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-xs font-medium text-blue-600 hover:text-blue-800 hover:underline"
+                className="text-xs font-medium text-emerald-700 hover:text-emerald-900 hover:underline"
               >
                 {card.secondaryUrl ? 'Open InnoviCares' : 'Open Portal'}
               </a>
@@ -118,7 +118,7 @@ export const ReferenceCardsSection: React.FC = () => {
                     href={card.secondaryUrl.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-xs font-medium text-blue-600 hover:text-blue-800 hover:underline"
+                    className="text-xs font-medium text-emerald-700 hover:text-emerald-900 hover:underline"
                   >
                     {card.secondaryUrl.label}
                   </a>
