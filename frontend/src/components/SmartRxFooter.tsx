@@ -10,7 +10,7 @@ export const SmartRxFooter: React.FC = () => {
           </p>
           <p className="text-xs text-slate-400 mt-0.5">
             Portfolio project using synthetic data only &bull; Built by{' '}
-            <span className="text-emerald-300 font-medium">Rajvirsinh Purohit</span>
+            <span className="text-emerald-300 font-medium">Purohit Rajvirsinh</span>
           </p>
         </div>
 
@@ -20,7 +20,7 @@ export const SmartRxFooter: React.FC = () => {
             System Operational
           </span>
           <span className="text-slate-400 font-mono">v2.0.0</span>
-          <span className="text-slate-400">&copy; 2026 Rajvirsinh Purohit</span>
+          <span className="text-slate-400">&copy; 2026 Purohit Rajvirsinh</span>
         </div>
       </div>
     </footer>
