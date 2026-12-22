@@ -34,6 +34,8 @@ const HARD_BLOCK_PATTERNS = [
   /\bpharmacist\s*(check|review|approve|sign)/i,
 ];
 
+const RPH_ONLY_STAGE_REGEX = /\b(data\s*verif(ication)?|clinical\s*verif(ication)?|product\s*check|counsel(l?ing)?)\b/i;
+
 function readJsonBody(req: IncomingMessage): Promise<AgentRequestBody> {
   return new Promise((resolve, reject) => {
     let raw = '';
@@ -51,8 +53,6 @@ function readJsonBody(req: IncomingMessage): Promise<AgentRequestBody> {
     req.on('error', reject);
   });
 }
-
-const RPH_ONLY_STAGE_REGEX = /\b(data\s*verif(ication)?|clinical\s*verif(ication)?|product\s*check|counsel(l?ing)?)\b/i;
 
 function detectExplicitStageCommand(message: string): { targetStage?: string; blockedStage?: string } {
   const m = message.toLowerCase();
@@ -106,13 +106,15 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
-  const preNav = detectExplicitStageCommand(message);\n  if (preNav.blockedStage || HARD_BLOCK_PATTERNS.some((rx) => rx.test(message))) {
+  const nav = detectExplicitStageCommand(message);
+  if (nav.blockedStage || HARD_BLOCK_PATTERNS.some((rx) => rx.test(message))) {
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/json');
     res.end(
       JSON.stringify({
-        reply:
-          "That's something only our pharmacist can handle—I'm not authorized to do data or clinical verification, counselling, dosing or interaction advice, or take a verbal prescription. Let me get the pharmacist for you.",
+        reply: nav.blockedStage
+          ? `${nav.blockedStage} requires our pharmacist, so I can't open it for you. Let me get the pharmacist.`
+          : "That's something only our pharmacist can handle—I'm not authorized to do data or clinical verification, counselling, dosing or interaction advice, or take a verbal prescription. Let me get the pharmacist for you.",
         escalateToRph: true,
         targetStage: undefined,
       })
@@ -220,15 +222,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         .join('')
         .trim() || "I'm here—how can I help you today?";
 
-    const nav = detectExplicitStageCommand(message);
-
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ reply: nav.blockedStage ? `${nav.blockedStage} requires the pharmacist, so I cannot open it for you. ${reply}` : reply, escalateToRph: Boolean(nav.blockedStage), targetStage: nav.targetStage }));
+    res.end(JSON.stringify({ reply, escalateToRph: false, targetStage: nav.targetStage }));
   } catch (err) {
     res.statusCode = 500;
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Agent request failed' }));
   }
 }
-
