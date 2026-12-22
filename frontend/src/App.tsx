@@ -1,4 +1,5 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import { SmartRxFooter } from './components/SmartRxFooter';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { buildDemoRxDataUrl, lookupHealthCanadaDpdByName, translateOntarioSig } from './utils/ontarioRx';
 import { ApprovedDataCard, FillingQueueView, MedicationPhotoCard, PickupQueueView, type ApprovedRxSummary } from './components/StageWorkflowViews';
 import { DataEntryForm, addTwoYearsDateInput } from './components/DataEntryForm';
@@ -1725,6 +1726,7 @@ const AppInner: React.FC = () => {
           </div>
         </div>
       )}
+          <SmartRxFooter />
     </div>
   );
 };
@@ -1736,3 +1738,5 @@ const App: React.FC = () => (
 );
 
 export default App;
+
+
