@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 interface SmartRxVoiceAgentBarProps {
   totalRx: number;
@@ -31,12 +31,16 @@ type SpeechRecognitionLike = {
   continuous: boolean;
   interimResults: boolean;
   maxAlternatives: number;
+  onstart: (() => void) | null;
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
   onerror: ((event: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
 };
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
 const HARD_BLOCK_PATTERNS = [
   /\bdata\s*verif/i,
@@ -54,25 +58,37 @@ const HARD_BLOCK_PATTERNS = [
   /\bpharmacist\s*(check|review|approve|sign)/i,
 ];
 
-const WAKE_WORD_REGEX = /\b(hey|hi|okay|ok)\s+(smart\s*rx(\s*ai\s*agent)?|ai\s*agent)\b/i;
-const GOODBYE_REGEX = /\b(okay\s+bye|ok\s+bye|goodbye|bye\s+bye|see\s+you|see\s+ya|talk\s+later|hang\s+up|end\s+call|that's\s+all\s+thanks?)\b/i;
+const WAKE_WORD_REGEX =
+  /\b(hey|hi|hello|okay|ok|yo)\s+(smart\s*r\s*x|smart\s*rx|smartex|smart\s*rex|sart\s*rx|sartrx|start\s*rx|smart\s*x|ai\s*agent|agent)\b/i;
+
+const GOODBYE_REGEX =
+  /\b(okay\s+bye|ok\s+bye|goodbye|bye\s+bye|see\s+you|see\s+ya|talk\s+later|hang\s+up|end\s+call|that's\s+all\s+thanks?)\b/i;
+
+function getSpeechCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
 
 function pickNaturalVoice(): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
 
-  const preferred = [
-    (v: SpeechSynthesisVoice) => /natural|neural/i.test(v.name) && /en-(CA|US|GB)/i.test(v.lang),
-    (v: SpeechSynthesisVoice) => /google us english|google uk english female/i.test(v.name),
-    (v: SpeechSynthesisVoice) => /microsoft (aria|jenny|ava|clara|liam)/i.test(v.name),
-    (v: SpeechSynthesisVoice) => /en-CA/i.test(v.lang),
-    (v: SpeechSynthesisVoice) => /en-US/i.test(v.lang),
+  const matchers = [
+    (v: SpeechSynthesisVoice) => /natural|neural/i.test(v.name) && /^en-(CA|US|GB)/i.test(v.lang),
+    (v: SpeechSynthesisVoice) => /google (us|uk) english/i.test(v.name),
+    (v: SpeechSynthesisVoice) => /microsoft (aria|jenny|ava|clara|liam|guy)/i.test(v.name),
+    (v: SpeechSynthesisVoice) => /^en-CA/i.test(v.lang),
+    (v: SpeechSynthesisVoice) => /^en-US/i.test(v.lang),
   ];
 
-  for (const test of preferred) {
-    const match = voices.find(test);
-    if (match) return match;
+  for (const fn of matchers) {
+    const found = voices.find(fn);
+    if (found) return found;
   }
   return voices[0] ?? null;
 }
@@ -88,6 +104,8 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
 }) => {
   const [inputText, setInputText] = useState('');
   const [interimText, setInterimText] = useState('');
+  const [lastHeard, setLastHeard] = useState('');
+  const [micStatus, setMicStatus] = useState<'Idle' | 'Listening' | 'Blocked' | 'Retry'>('Idle');
   const [isSessionActive, setIsSessionActive] = useState(false);
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
@@ -98,52 +116,173 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     {
       id: 'init',
       speaker: 'SmartRx Agent',
-      text: 'Ready to talk. Click Talk to Agent (or turn on Wake Word and say "Hey SmartRx"). Say "Okay bye" anytime to hang up.',
+      text: 'Ready to talk. Click Talk to Agent for an immediate call, or toggle Wake Word On and say "Hey SmartRx". Say "Okay bye" to end.',
     },
   ]);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const genRef = useRef(0);
+  const restartTimerRef = useRef<number | null>(null);
+  const pauseTimerRef = useRef<number | null>(null);
   const sessionActiveRef = useRef(false);
   const wakeWordRef = useRef(false);
   const isSpeakingRef = useRef(false);
-  const pauseTimerRef = useRef<number | null>(null);
+  const isThinkingRef = useRef(false);
+  const voiceReplyRef = useRef(true);
   const pendingUtteranceRef = useRef('');
   const turnsRef = useRef<CallTurn[]>(turns);
-  turnsRef.current = turns;
 
-  const speechSupported = useMemo(() => {
-    if (typeof window === 'undefined') return false;
-    const w = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    };
-    return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+  turnsRef.current = turns;
+  isThinkingRef.current = isThinking;
+  voiceReplyRef.current = voiceReplyEnabled;
+
+  const speechSupported = useMemo(() => Boolean(getSpeechCtor()), []);
+
+  const appendTurn = useCallback((turn: CallTurn) => {
+    setTurns((prev) => [turn, ...prev].slice(0, 8));
   }, []);
 
-  const appendTurn = (turn: CallTurn) => {
-    setTurns((prev) => [turn, ...prev].slice(0, 8));
-  };
-
-  const stopListeningSilently = () => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // ignore stop errors
+  const clearTimers = useCallback(() => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
     }
-  };
+    if (pauseTimerRef.current !== null) {
+      window.clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = null;
+    }
+  }, []);
 
-  const startRecognitionLoop = () => {
-    if (!sessionActiveRef.current && !wakeWordRef.current) return;
+  const teardownRecognition = useCallback(() => {
+    genRef.current += 1;
+    const current = recognitionRef.current;
+    recognitionRef.current = null;
+    if (current) {
+      current.onstart = null;
+      current.onresult = null;
+      current.onerror = null;
+      current.onend = null;
+      try {
+        current.abort ? current.abort() : current.stop();
+      } catch {
+        // ignore teardown errors
+      }
+    }
+  }, []);
+
+  const runAgentTurn = useCallback(
+    async (rawQuery: string) => {
+      const query = rawQuery.trim();
+      if (!query || isThinkingRef.current) return;
+
+      appendTurn({ id: `c-${Date.now()}`, speaker: 'Caller', text: query });
+
+      if (GOODBYE_REGEX.test(query)) {
+        const byeText = 'Thanks for calling SmartRx Pharmacy. Have a great day!';
+        appendTurn({ id: `b-${Date.now() + 1}`, speaker: 'SmartRx Agent', text: byeText });
+        speakRef.current(byeText, true);
+        return;
+      }
+
+      if (HARD_BLOCK_PATTERNS.some((rx) => rx.test(query))) {
+        const refusal =
+          "That requires our pharmacist—I'm only authorized as a pharmacy assistant, so I can't handle verification, counselling, dosing advice, or verbal prescriptions. Let me transfer you to the pharmacist.";
+        setEscalatedToRph(true);
+        appendTurn({ id: `e-${Date.now() + 1}`, speaker: 'RPh Escalation', text: refusal });
+        speakRef.current(refusal);
+        return;
+      }
+
+      setEscalatedToRph(false);
+      setIsThinking(true);
+      isThinkingRef.current = true;
+
+      try {
+        const history = turnsRef.current
+          .slice(0, 8)
+          .reverse()
+          .map((t) => ({ role: t.speaker === 'Caller' ? 'user' : 'assistant', content: t.text }));
+
+        const res = await fetch('/api/agent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: query,
+            history,
+            queueContext: { totalRx, overdueCount, urgentWaiters, highFlags, pickupQueue },
+          }),
+        });
+
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({} as { error?: string }));
+          throw new Error(errBody.error ? `${res.status}: ${errBody.error}` : `HTTP ${res.status}`);
+        }
+
+        const data = (await res.json()) as {
+          reply?: string;
+          escalateToRph?: boolean;
+          targetStage?: string;
+        };
+
+        const reply = data.reply?.trim() || "I'm here—how can I help you today?";
+
+        if (data.escalateToRph) {
+          setEscalatedToRph(true);
+          appendTurn({ id: `r-${Date.now() + 2}`, speaker: 'RPh Escalation', text: reply });
+        } else {
+          if (data.targetStage && onOpenStage) onOpenStage(data.targetStage);
+          appendTurn({
+            id: `a-${Date.now() + 2}`,
+            speaker: 'SmartRx Agent',
+            text: reply,
+            stageAction: data.targetStage,
+          });
+        }
+        speakRef.current(reply);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Network error';
+        appendTurn({
+          id: `f-${Date.now() + 2}`,
+          speaker: 'SmartRx Agent',
+          text: `Connection issue with /api/agent (${msg}). Please try again.`,
+        });
+      } finally {
+        setIsThinking(false);
+        isThinkingRef.current = false;
+      }
+    },
+    [appendTurn, highFlags, onOpenStage, overdueCount, pickupQueue, totalRx, urgentWaiters]
+  );
+
+  const flushPendingUtterance = useCallback(() => {
+    const text = pendingUtteranceRef.current.trim();
+    pendingUtteranceRef.current = '';
+    setInterimText('');
+    if (text) {
+      void runAgentTurn(text);
+    }
+  }, [runAgentTurn]);
+
+  const startRecognitionRef = useRef<() => void>(() => {});
+  const speakRef = useRef<(text: string, endCallAfter?: boolean) => void>(() => {});
+
+  const startRecognition = useCallback(() => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+
+    if (!sessionActiveRef.current && !wakeWordRef.current) {
+      setMicStatus('Idle');
+      return;
+    }
     if (isSpeakingRef.current) return;
 
-    const w = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    };
-    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    const Ctor = getSpeechCtor();
     if (!Ctor) return;
 
-    stopListeningSilently();
+    teardownRecognition();
+    const myGen = genRef.current;
 
     const rec = new Ctor();
     rec.lang = 'en-CA';
@@ -151,12 +290,17 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     rec.interimResults = true;
     rec.maxAlternatives = 1;
 
+    rec.onstart = () => {
+      if (genRef.current !== myGen) return;
+      setMicStatus('Listening');
+    };
+
     rec.onresult = (event) => {
-      if (isSpeakingRef.current) return;
+      if (genRef.current !== myGen || isSpeakingRef.current) return;
 
       let finalChunk = '';
       let interimChunk = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
         const piece = event.results[i]?.[0]?.transcript ?? '';
         if (event.results[i].isFinal) {
           finalChunk += `${piece} `;
@@ -166,23 +310,26 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       }
 
       const combinedLive = `${finalChunk} ${interimChunk}`.trim();
+      if (combinedLive) {
+        setLastHeard(combinedLive.slice(-60));
+      }
 
-      // Wake word mode while call is idle
       if (!sessionActiveRef.current && wakeWordRef.current) {
         if (WAKE_WORD_REGEX.test(combinedLive)) {
           sessionActiveRef.current = true;
           setIsSessionActive(true);
           pendingUtteranceRef.current = '';
           setInterimText('');
-          const stripped = combinedLive.replace(WAKE_WORD_REGEX, '').trim();
-          if (stripped.length > 3) {
-            pendingUtteranceRef.current = stripped;
-            if (pauseTimerRef.current) window.clearTimeout(pauseTimerRef.current);
+
+          const afterWake = combinedLive.replace(WAKE_WORD_REGEX, '').trim();
+          if (afterWake.length > 3) {
+            pendingUtteranceRef.current = afterWake;
+            if (pauseTimerRef.current !== null) window.clearTimeout(pauseTimerRef.current);
             pauseTimerRef.current = window.setTimeout(() => flushPendingUtterance(), 1800);
           } else {
             const greeting = "Hi, I'm SmartRx Assistant. How can I help you today?";
             appendTurn({ id: `w-${Date.now()}`, speaker: 'SmartRx Agent', text: greeting });
-            speakResponse(greeting);
+            speakRef.current(greeting);
           }
         }
         return;
@@ -193,25 +340,36 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       }
       setInterimText(`${pendingUtteranceRef.current} ${interimChunk}`.trim());
 
-      // Natural human pause window (2.3 seconds) so thinking pauses don't interrupt you
-      if (pauseTimerRef.current) window.clearTimeout(pauseTimerRef.current);
+      if (pauseTimerRef.current !== null) window.clearTimeout(pauseTimerRef.current);
       pauseTimerRef.current = window.setTimeout(() => {
         flushPendingUtterance();
       }, 2300);
     };
 
     rec.onerror = (ev) => {
-      if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+      if (genRef.current !== myGen) return;
+      const err = ev?.error ?? '';
+      if (err === 'not-allowed' || err === 'service-not-allowed' || err === 'audio-capture') {
         sessionActiveRef.current = false;
         wakeWordRef.current = false;
         setIsSessionActive(false);
         setWakeWordEnabled(false);
+        setMicStatus('Blocked');
+        return;
+      }
+      if (err !== 'aborted') {
+        setMicStatus('Retry');
       }
     };
 
     rec.onend = () => {
+      if (genRef.current !== myGen) return;
       if ((sessionActiveRef.current || wakeWordRef.current) && !isSpeakingRef.current) {
-        window.setTimeout(() => startRecognitionLoop(), 250);
+        restartTimerRef.current = window.setTimeout(() => {
+          startRecognitionRef.current();
+        }, 450);
+      } else {
+        setMicStatus('Idle');
       }
     };
 
@@ -219,180 +377,106 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     try {
       rec.start();
     } catch {
-      // ignore rapid restart
+      if (genRef.current === myGen) {
+        setMicStatus('Retry');
+        restartTimerRef.current = window.setTimeout(() => {
+          startRecognitionRef.current();
+        }, 700);
+      }
     }
-  };
+  }, [appendTurn, flushPendingUtterance, teardownRecognition]);
 
-  const speakResponse = (text: string, endCallAfter?: boolean) => {
-    if (!voiceReplyEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      if (endCallAfter) {
-        sessionActiveRef.current = false;
-        setIsSessionActive(false);
-      }
-      return;
-    }
+  startRecognitionRef.current = startRecognition;
 
-    isSpeakingRef.current = true;
-    setIsSpeaking(true);
-    stopListeningSilently();
-    window.speechSynthesis.cancel();
-
-    const utterance = new SpeechSynthesisUtterance(text);
-    const voice = pickNaturalVoice();
-    if (voice) utterance.voice = voice;
-    utterance.rate = 0.98;
-    utterance.pitch = 1.0;
-
-    utterance.onend = () => {
-      isSpeakingRef.current = false;
-      setIsSpeaking(false);
-      if (endCallAfter) {
-        sessionActiveRef.current = false;
-        setIsSessionActive(false);
-      }
-      if (sessionActiveRef.current || wakeWordRef.current) {
-        window.setTimeout(() => startRecognitionLoop(), 300);
-      }
-    };
-
-    utterance.onerror = () => {
-      isSpeakingRef.current = false;
-      setIsSpeaking(false);
-      if (sessionActiveRef.current || wakeWordRef.current) {
-        window.setTimeout(() => startRecognitionLoop(), 300);
-      }
-    };
-
-    window.speechSynthesis.speak(utterance);
-  };
-
-  const runAgentTurn = async (rawQuery: string) => {
-    const query = rawQuery.trim();
-    if (!query || isThinking) return;
-
-    appendTurn({ id: `c-${Date.now()}`, speaker: 'Caller', text: query });
-
-    if (GOODBYE_REGEX.test(query)) {
-      const byeText = 'Thanks for calling SmartRx Pharmacy. Have a great day!';
-      appendTurn({ id: `b-${Date.now() + 1}`, speaker: 'SmartRx Agent', text: byeText });
-      speakResponse(byeText, true);
-      return;
-    }
-
-    if (HARD_BLOCK_PATTERNS.some((rx) => rx.test(query))) {
-      const refusal =
-        "That requires our pharmacist—I'm only authorized as a pharmacy assistant, so I can't handle verification, counselling, dosing advice, or verbal prescriptions. Let me transfer you to the pharmacist.";
-      setEscalatedToRph(true);
-      appendTurn({
-        id: `e-${Date.now() + 1}`,
-        speaker: 'RPh Escalation',
-        text: refusal,
-      });
-      speakResponse(refusal);
-      return;
-    }
-
-    setEscalatedToRph(false);
-    setIsThinking(true);
-
-    try {
-      const history = turnsRef.current
-        .slice(0, 8)
-        .reverse()
-        .map((t) => ({ role: t.speaker === 'Caller' ? 'user' : 'assistant', content: t.text }));
-
-      const res = await fetch('/api/agent', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: query,
-          history,
-          queueContext: { totalRx, overdueCount, urgentWaiters, highFlags, pickupQueue },
-        }),
-      });
-
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({} as { error?: string }));
-        throw new Error(errBody.error ? `${res.status}: ${errBody.error}` : `HTTP ${res.status}`);
+  const speakResponse = useCallback(
+    (text: string, endCallAfter?: boolean) => {
+      if (!voiceReplyRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        if (endCallAfter) {
+          sessionActiveRef.current = false;
+          setIsSessionActive(false);
+          if (!wakeWordRef.current) {
+            teardownRecognition();
+            setMicStatus('Idle');
+          }
+        }
+        return;
       }
 
-      const data = (await res.json()) as {
-        reply?: string;
-        escalateToRph?: boolean;
-        targetStage?: string;
+      isSpeakingRef.current = true;
+      setIsSpeaking(true);
+      clearTimers();
+      teardownRecognition();
+      window.speechSynthesis.cancel();
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      const voice = pickNaturalVoice();
+      if (voice) utterance.voice = voice;
+      utterance.rate = 0.98;
+      utterance.pitch = 1.0;
+
+      const finishSpeech = () => {
+        isSpeakingRef.current = false;
+        setIsSpeaking(false);
+        if (endCallAfter) {
+          sessionActiveRef.current = false;
+          setIsSessionActive(false);
+        }
+        if (sessionActiveRef.current || wakeWordRef.current) {
+          restartTimerRef.current = window.setTimeout(() => {
+            startRecognitionRef.current();
+          }, 350);
+        } else {
+          setMicStatus('Idle');
+        }
       };
 
-      const reply = data.reply?.trim() || "I'm here—how can I help you today?";
+      utterance.onend = finishSpeech;
+      utterance.onerror = finishSpeech;
+      window.speechSynthesis.speak(utterance);
+    },
+    [clearTimers, teardownRecognition]
+  );
 
-      if (data.escalateToRph) {
-        setEscalatedToRph(true);
-        appendTurn({
-          id: `r-${Date.now() + 2}`,
-          speaker: 'RPh Escalation',
-          text: reply,
-        });
-      } else {
-        if (data.targetStage && onOpenStage) {
-          onOpenStage(data.targetStage);
-        }
-        appendTurn({
-          id: `a-${Date.now() + 2}`,
-          speaker: 'SmartRx Agent',
-          text: reply,
-          stageAction: data.targetStage,
-        });
-      }
-      speakResponse(reply);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Network error';
-      appendTurn({
-        id: `f-${Date.now() + 2}`,
-        speaker: 'SmartRx Agent',
-        text: `Connection issue with /api/agent (${msg}). Please try again.`,
-      });
-    } finally {
-      setIsThinking(false);
-    }
-  };
-
-  const flushPendingUtterance = () => {
-    const text = pendingUtteranceRef.current.trim();
-    pendingUtteranceRef.current = '';
-    setInterimText('');
-    if (text) {
-      void runAgentTurn(text);
-    }
-  };
+  speakRef.current = speakResponse;
 
   const toggleCallSession = () => {
     if (isSessionActive) {
       sessionActiveRef.current = false;
       setIsSessionActive(false);
-      if (pauseTimerRef.current) window.clearTimeout(pauseTimerRef.current);
-      window.speechSynthesis?.cancel();
-      isSpeakingRef.current = false;
-      setIsSpeaking(false);
-      stopListeningSilently();
+      clearTimers();
       pendingUtteranceRef.current = '';
       setInterimText('');
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      isSpeakingRef.current = false;
+      setIsSpeaking(false);
+
       if (wakeWordRef.current) {
-        window.setTimeout(() => startRecognitionLoop(), 300);
+        restartTimerRef.current = window.setTimeout(() => startRecognition(), 300);
+      } else {
+        teardownRecognition();
+        setMicStatus('Idle');
       }
       return;
     }
+
     sessionActiveRef.current = true;
     setIsSessionActive(true);
-    startRecognitionLoop();
+    startRecognition();
   };
 
   const toggleWakeWord = () => {
     const next = !wakeWordEnabled;
     wakeWordRef.current = next;
     setWakeWordEnabled(next);
-    if (next && !sessionActiveRef.current) {
-      startRecognitionLoop();
-    } else if (!next && !sessionActiveRef.current) {
-      stopListeningSilently();
+
+    if (next) {
+      if (!isSpeakingRef.current) startRecognition();
+    } else if (!sessionActiveRef.current) {
+      clearTimers();
+      teardownRecognition();
+      setMicStatus('Idle');
     }
   };
 
@@ -400,11 +484,13 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     return () => {
       sessionActiveRef.current = false;
       wakeWordRef.current = false;
-      if (pauseTimerRef.current) window.clearTimeout(pauseTimerRef.current);
-      stopListeningSilently();
-      window.speechSynthesis?.cancel();
+      clearTimers();
+      teardownRecognition();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     };
-  }, []);
+  }, [clearTimers, teardownRecognition]);
 
   const latestResponse = turns.find((t) => t.speaker !== 'Caller');
 
@@ -428,7 +514,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {speechSupported && (
             <button
               type="button"
@@ -449,14 +535,8 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           >
             Voice Out: {voiceReplyEnabled ? 'On' : 'Off'}
           </button>
-          <span className="text-[11px] text-slate-300 hidden sm:inline">
-            {isSpeaking
-              ? 'Speaking...'
-              : isSessionActive
-              ? 'Listening (natural pause)'
-              : wakeWordEnabled
-              ? 'Say "Hey SmartRx"'
-              : 'Ready'}
+          <span className="text-[11px] text-slate-300">
+            Mic: {isSpeaking ? 'Speaking' : micStatus}
           </span>
         </div>
       </div>
@@ -515,6 +595,12 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
             </button>
           )}
         </form>
+
+        {wakeWordEnabled && lastHeard && (
+          <div className="text-[11px] text-slate-500 px-1">
+            Heard: <span className="font-medium text-slate-700">{lastHeard}</span>
+          </div>
+        )}
 
         {latestResponse && (
           <div
