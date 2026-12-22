@@ -671,22 +671,22 @@ const AppInner: React.FC = () => {
         className="hidden"
       />
 
-      <header className="sticky top-0 z-30 flex w-full items-center justify-between gap-2 overflow-x-auto whitespace-nowrap border-b border-[#2b3e3a] bg-[#182422] px-3 py-1.5 text-[#e5ece8]">
-        <div className="flex shrink-0 items-center gap-2">
-          <div className="whitespace-nowrap text-xs">
-            <span className="font-bold text-white">SmartRx v2</span>
-            <span className="ml-1.5 text-[#98cfc4]">
-              {currentUser.fullName} · {currentUser.role}
-            </span>
-          </div>
+      <header className="sticky top-0 z-30 flex w-full flex-col gap-1.5 border-b border-[#2b3e3a] bg-[#182422] px-3 py-2 text-[#e5ece8]">
+        <div className="whitespace-nowrap text-xs">
+          <span className="font-bold text-white">SmartRx v2</span>
+          <span className="ml-2 text-[#98cfc4]">
+            {currentUser.fullName} · {currentUser.role}
+          </span>
+        </div>
+        <div className="flex w-full items-center justify-between gap-2 overflow-x-auto whitespace-nowrap">
           <nav className="flex shrink-0 items-center gap-1">
             {(
               [
                 ['home', 'Home'],
                 ['intake', 'Intake'],
                 ['data_entry', 'Data Entry'],
-                ['data_verification', 'Data Verif.'],
-                ['clinical_verification', 'Clinical Verif.'],
+                ['data_verification', 'Data Verification'],
+                ['clinical_verification', 'Clinical Verification'],
                 ['adjudication', 'Adjudication'],
                 ['filling', 'Filling'],
                 ['product_check', 'Product Check'],
@@ -700,7 +700,7 @@ const AppInner: React.FC = () => {
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`shrink-0 whitespace-nowrap rounded px-2 py-1 text-[11px] font-semibold transition ${
+                className={`shrink-0 whitespace-nowrap rounded px-2 py-1 text-xs font-semibold transition ${
                   activeTab === id ? 'bg-[#1f6b5b] text-white' : 'text-[#c0ceca] hover:bg-[#243532] hover:text-white'
                 }`}
               >
@@ -708,22 +708,22 @@ const AppInner: React.FC = () => {
               </button>
             ))}
           </nav>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setShowRoleSwitcher((v) => !v)}
-            className="shrink-0 whitespace-nowrap rounded border border-[#3a524d] px-2 py-1 text-[11px] text-white hover:bg-[#243532]"
-          >
-            Switch Role
-          </button>
-          <button
-            type="button"
-            onClick={() => setPinLocked(true)}
-            className="shrink-0 whitespace-nowrap rounded border border-[#3a524d] px-2 py-1 text-[11px] text-white hover:bg-[#243532]"
-          >
-            PIN Lock
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowRoleSwitcher((v) => !v)}
+              className="shrink-0 whitespace-nowrap rounded border border-[#3a524d] px-2.5 py-1 text-xs text-white hover:bg-[#243532]"
+            >
+              Switch Role
+            </button>
+            <button
+              type="button"
+              onClick={() => setPinLocked(true)}
+              className="shrink-0 whitespace-nowrap rounded border border-[#3a524d] px-2.5 py-1 text-xs text-white hover:bg-[#243532]"
+            >
+              PIN Lock
+            </button>
+          </div>
         </div>
       </header>
 
