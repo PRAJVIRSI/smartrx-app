@@ -231,6 +231,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
       {/* Upcoming Due Prescriptions */}
       <ReferenceCardsSection />
+      </div>
   );
 };
+
 
