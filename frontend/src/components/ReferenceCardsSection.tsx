@@ -40,13 +40,13 @@ const REFERENCE_CARDS: ReferenceCard[] = [
     ),
   },
   {
-    id: 'interactions-monographs',
+    id: 'rxvigilance-lexidrug',
     badge: 'Interactions & Monographs',
-    title: 'Interactions, Dosing & Monographs',
-    description: 'Free screening for drug-drug/food interactions alongside official monographs, dosing directions, and alternatives.',
-    url: 'https://www.drugs.com/drug_interactions.html',
-    primaryLabel: 'Interactions',
-    secondaryUrl: { label: 'DailyMed', url: 'https://dailymed.nlm.nih.gov/' },
+    title: 'RxVigilance & Lexidrug',
+    description: 'Industry-standard Canadian clinical support for drug interactions, monographs, profile analysis, and dosing.',
+    url: 'https://www.vigilance.ca/drug-software-rxvigilance',
+    primaryLabel: 'RxVigilance',
+    secondaryUrl: { label: 'Lexidrug', url: 'https://www.wolterskluwer.com/en/solutions/uptodate/pro/lexidrug' },
     icon: (
       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
         <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
@@ -82,11 +82,10 @@ const REFERENCE_CARDS: ReferenceCard[] = [
   {
     id: 'pediatric-dosing',
     badge: 'Pediatric Dosing',
-    title: 'Pediatric Dose Calculator',
-    description: 'Weight-based mg/kg and liquid suspension mL calculator paired with Ontario SickKids guidance.',
-    url: 'https://cliniqwise.com/medical-calculators/pediatric-dose-calculator',
-    primaryLabel: 'Calculator',
-    secondaryUrl: { label: 'SickKids', url: 'https://www.aboutkidshealth.ca/' },
+    title: 'SickKids Drug Formulary',
+    description: 'Industry-standard Ontario pediatric dosing, neonatal/infant guidelines, and therapeutic drug monitoring.',
+    url: 'https://www.sickkids.ca/en/care-services/for-health-care-providers/pharmacy/',
+    primaryLabel: 'SickKids Formulary',
     icon: (
       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
         <path strokeLinecap="round" strokeLinejoin="round" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
@@ -104,7 +103,7 @@ export const ReferenceCardsSection: React.FC = () => {
             Pharmacy Reference Portals
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Free, no-subscription access to co-pay cards, formulary, interactions, monographs, DPD, CPSO, and pediatric dosing
+            Direct access to co-pay cards, ODB formulary, RxVigilance, Lexidrug, DPD, CPSO, and SickKids pediatric references
           </p>
         </div>
         <span className="self-start sm:self-auto inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200/70">
