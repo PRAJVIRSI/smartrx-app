@@ -134,6 +134,9 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
   const requestSeqRef = useRef(0);
   const pendingUtteranceRef = useRef('');
   const wakeGreetingAtRef = useRef(0);
+  const spokenTextRef = useRef('');
+  const speechStartedAtRef = useRef(0);
+  const selectedVoiceRef = useRef<SpeechSynthesisVoice | null>(null);
   const turnsRef = useRef<CallTurn[]>(turns);
 
   turnsRef.current = turns;
@@ -375,8 +378,17 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
         return;
       }
 
-      // Barge-in: if the customer starts speaking while the agent is talking, cut off speech immediately.
-      if (isSpeakingRef.current && combinedLive.replace(WAKE_WORD_REGEX, '').trim().length >= 2) {
+      // Barge-in with self-echo filter: ignore the agent's own speaker leaking back into the mic.
+      if (isSpeakingRef.current) {
+        const cleaned = combinedLive.replace(WAKE_WORD_REGEX, '').trim().toLowerCase();
+        const words = cleaned.split(/\s+/).filter(Boolean);
+        const agentWords = spokenTextRef.current.toLowerCase();
+        const isEcho =
+          Date.now() - speechStartedAtRef.current < 650 ||
+          (words.length > 0 && words.every((w) => agentWords.includes(w)));
+        if (isEcho || words.length < 2) {
+          return;
+        }
         stopSpeechNow();
         requestSeqRef.current += 1;
       }
@@ -460,10 +472,12 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       }
 
       const utterance = new SpeechSynthesisUtterance(text);
-      const voice = pickNaturalVoice();
+      if (!selectedVoiceRef.current) { selectedVoiceRef.current = pickNaturalVoice(); } const voice = selectedVoiceRef.current;
       if (voice) utterance.voice = voice;
-      utterance.rate = 1.0;
-      utterance.pitch = 1.08;
+      spokenTextRef.current = text;
+      speechStartedAtRef.current = Date.now();
+      utterance.rate = 0.96;
+      utterance.pitch = 1.05;
 
       let completed = false;
       const finishSpeech = () => {
@@ -684,4 +698,5 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     </section>
   );
 };
+
 
