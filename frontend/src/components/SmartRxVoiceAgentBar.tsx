@@ -78,13 +78,14 @@ function pickNaturalVoice(): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
 
-  const femaleHint = /female|aria|jenny|ava|clara|samantha|victoria|karen|moira|tessa|zira|susan|natasha|libby/i;
+  const femaleHint = /online \(natural\)|aria|jenny|ava|emma|sonia|libby|samantha|clara|victoria|karen|moira|tessa|google uk english female/i;
   const matchers = [
     (v: SpeechSynthesisVoice) => /natural|neural/i.test(v.name) && femaleHint.test(v.name) && /^en-(CA|US|GB)/i.test(v.lang),
+    (v: SpeechSynthesisVoice) => /google uk english female/i.test(v.name),
+    (v: SpeechSynthesisVoice) => /google us english/i.test(v.name),
     (v: SpeechSynthesisVoice) => femaleHint.test(v.name) && /^en-(CA|US|GB)/i.test(v.lang),
-    (v: SpeechSynthesisVoice) => /google uk english female|google us english/i.test(v.name),
-    (v: SpeechSynthesisVoice) => /^en-CA/i.test(v.lang) && !/male|guy|liam|ryan|george/i.test(v.name),
-    (v: SpeechSynthesisVoice) => /^en-US/i.test(v.lang) && !/male|guy|liam|ryan|george/i.test(v.name),
+    (v: SpeechSynthesisVoice) => /^en-(CA|US|GB)/i.test(v.lang) && !/zira|david|mark|male|guy|liam|ryan|george/i.test(v.name),
+    (v: SpeechSynthesisVoice) => /^en-(CA|US)/i.test(v.lang) && !/david|mark|male/i.test(v.name),
   ];
 
   for (const fn of matchers) {
@@ -476,8 +477,8 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       if (voice) utterance.voice = voice;
       spokenTextRef.current = text;
       speechStartedAtRef.current = Date.now();
-      utterance.rate = 0.96;
-      utterance.pitch = 1.05;
+      utterance.rate = 1.02;
+      utterance.pitch = 0.98;
 
       let completed = false;
       const finishSpeech = () => {
@@ -698,5 +699,6 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     </section>
   );
 };
+
 
 
