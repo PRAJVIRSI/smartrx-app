@@ -124,11 +124,13 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
   const genRef = useRef(0);
   const restartTimerRef = useRef<number | null>(null);
   const pauseTimerRef = useRef<number | null>(null);
+  const speechWatchdogRef = useRef<number | null>(null);
   const sessionActiveRef = useRef(false);
   const wakeWordRef = useRef(false);
   const isSpeakingRef = useRef(false);
   const isThinkingRef = useRef(false);
   const voiceReplyRef = useRef(true);
+  const requestSeqRef = useRef(0);
   const pendingUtteranceRef = useRef('');
   const turnsRef = useRef<CallTurn[]>(turns);
 
@@ -151,6 +153,26 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       window.clearTimeout(pauseTimerRef.current);
       pauseTimerRef.current = null;
     }
+    if (speechWatchdogRef.current !== null) {
+      window.clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+    }
+  }, []);
+
+  const stopSpeechNow = useCallback(() => {
+    if (speechWatchdogRef.current !== null) {
+      window.clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore cancel errors
+      }
+    }
+    isSpeakingRef.current = false;
+    setIsSpeaking(false);
   }, []);
 
   const teardownRecognition = useCallback(() => {
@@ -170,30 +192,37 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     }
   }, []);
 
+  const startRecognitionRef = useRef<() => void>(() => {});
+  const speakRef = useRef<(text: string, endCallAfter?: boolean) => void>(() => {});
+
   const runAgentTurn = useCallback(
     async (rawQuery: string) => {
       const query = rawQuery.trim();
-      if (!query || isThinkingRef.current) return;
+      if (!query) return;
 
-      appendTurn({ id: `c-${Date.now()}`, speaker: 'Caller', text: query });
+      // Cancel any in-flight response/speech so the latest customer turn wins immediately.
+      const seq = ++requestSeqRef.current;
+      stopSpeechNow();
+      setEscalatedToRph(false);
+
+      appendTurn({ id: `c-${Date.now()}-${seq}`, speaker: 'Caller', text: query });
 
       if (GOODBYE_REGEX.test(query)) {
         const byeText = 'Thanks for calling SmartRx Pharmacy. Have a great day!';
-        appendTurn({ id: `b-${Date.now() + 1}`, speaker: 'SmartRx Agent', text: byeText });
+        appendTurn({ id: `b-${Date.now()}-${seq}`, speaker: 'SmartRx Agent', text: byeText });
         speakRef.current(byeText, true);
         return;
       }
 
       if (HARD_BLOCK_PATTERNS.some((rx) => rx.test(query))) {
         const refusal =
-          "That requires our pharmacist—I'm only authorized as a pharmacy assistant, so I can't handle verification, counselling, dosing advice, or verbal prescriptions. Let me transfer you to the pharmacist.";
+          "That needs our pharmacist—I can't handle verification, counselling, dosing advice, or verbal prescriptions. I'll flag the pharmacist for you.";
         setEscalatedToRph(true);
-        appendTurn({ id: `e-${Date.now() + 1}`, speaker: 'RPh Escalation', text: refusal });
+        appendTurn({ id: `e-${Date.now()}-${seq}`, speaker: 'RPh Escalation', text: refusal });
         speakRef.current(refusal);
         return;
       }
 
-      setEscalatedToRph(false);
       setIsThinking(true);
       isThinkingRef.current = true;
 
@@ -213,6 +242,8 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           }),
         });
 
+        if (seq !== requestSeqRef.current) return;
+
         if (!res.ok) {
           const errBody = await res.json().catch(() => ({} as { error?: string }));
           throw new Error(errBody.error ? `${res.status}: ${errBody.error}` : `HTTP ${res.status}`);
@@ -224,15 +255,17 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           targetStage?: string;
         };
 
+        if (seq !== requestSeqRef.current) return;
+
         const reply = data.reply?.trim() || "I'm here—how can I help you today?";
 
         if (data.escalateToRph) {
           setEscalatedToRph(true);
-          appendTurn({ id: `r-${Date.now() + 2}`, speaker: 'RPh Escalation', text: reply });
+          appendTurn({ id: `r-${Date.now()}-${seq}`, speaker: 'RPh Escalation', text: reply });
         } else {
           if (data.targetStage && onOpenStage) onOpenStage(data.targetStage);
           appendTurn({
-            id: `a-${Date.now() + 2}`,
+            id: `a-${Date.now()}-${seq}`,
             speaker: 'SmartRx Agent',
             text: reply,
             stageAction: data.targetStage,
@@ -240,18 +273,21 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
         }
         speakRef.current(reply);
       } catch (err) {
+        if (seq !== requestSeqRef.current) return;
         const msg = err instanceof Error ? err.message : 'Network error';
         appendTurn({
-          id: `f-${Date.now() + 2}`,
+          id: `f-${Date.now()}-${seq}`,
           speaker: 'SmartRx Agent',
           text: `Connection issue with /api/agent (${msg}). Please try again.`,
         });
       } finally {
-        setIsThinking(false);
-        isThinkingRef.current = false;
+        if (seq === requestSeqRef.current) {
+          setIsThinking(false);
+          isThinkingRef.current = false;
+        }
       }
     },
-    [appendTurn, highFlags, onOpenStage, overdueCount, pickupQueue, totalRx, urgentWaiters]
+    [appendTurn, highFlags, onOpenStage, overdueCount, pickupQueue, stopSpeechNow, totalRx, urgentWaiters]
   );
 
   const flushPendingUtterance = useCallback(() => {
@@ -263,9 +299,6 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     }
   }, [runAgentTurn]);
 
-  const startRecognitionRef = useRef<() => void>(() => {});
-  const speakRef = useRef<(text: string, endCallAfter?: boolean) => void>(() => {});
-
   const startRecognition = useCallback(() => {
     if (restartTimerRef.current !== null) {
       window.clearTimeout(restartTimerRef.current);
@@ -276,7 +309,6 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       setMicStatus('Idle');
       return;
     }
-    if (isSpeakingRef.current) return;
 
     const Ctor = getSpeechCtor();
     if (!Ctor) return;
@@ -296,7 +328,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     };
 
     rec.onresult = (event) => {
-      if (genRef.current !== myGen || isSpeakingRef.current) return;
+      if (genRef.current !== myGen) return;
 
       let finalChunk = '';
       let interimChunk = '';
@@ -325,9 +357,9 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           if (afterWake.length > 3) {
             pendingUtteranceRef.current = afterWake;
             if (pauseTimerRef.current !== null) window.clearTimeout(pauseTimerRef.current);
-            pauseTimerRef.current = window.setTimeout(() => flushPendingUtterance(), 1800);
+            pauseTimerRef.current = window.setTimeout(() => flushPendingUtterance(), 950);
           } else {
-            const greeting = "Hi, I'm SmartRx Assistant. How can I help you today?";
+            const greeting = "Hi, SmartRx Assistant here. How can I help?";
             appendTurn({ id: `w-${Date.now()}`, speaker: 'SmartRx Agent', text: greeting });
             speakRef.current(greeting);
           }
@@ -335,15 +367,23 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
         return;
       }
 
+      // Barge-in: if the customer starts speaking while the agent is talking, cut off speech immediately.
+      if (isSpeakingRef.current && combinedLive.replace(WAKE_WORD_REGEX, '').trim().length >= 2) {
+        stopSpeechNow();
+        requestSeqRef.current += 1;
+      }
+
       if (finalChunk.trim()) {
         pendingUtteranceRef.current = `${pendingUtteranceRef.current} ${finalChunk}`.trim();
       }
-      setInterimText(`${pendingUtteranceRef.current} ${interimChunk}`.trim());
+      const liveBuf = `${pendingUtteranceRef.current} ${interimChunk}`.trim();
+      setInterimText(liveBuf);
 
       if (pauseTimerRef.current !== null) window.clearTimeout(pauseTimerRef.current);
+      const waitMs = finalChunk.trim() ? 650 : 1200;
       pauseTimerRef.current = window.setTimeout(() => {
         flushPendingUtterance();
-      }, 2300);
+      }, waitMs);
     };
 
     rec.onerror = (ev) => {
@@ -364,10 +404,10 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
 
     rec.onend = () => {
       if (genRef.current !== myGen) return;
-      if ((sessionActiveRef.current || wakeWordRef.current) && !isSpeakingRef.current) {
+      if (sessionActiveRef.current || wakeWordRef.current) {
         restartTimerRef.current = window.setTimeout(() => {
           startRecognitionRef.current();
-        }, 450);
+        }, 180);
       } else {
         setMicStatus('Idle');
       }
@@ -381,10 +421,10 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
         setMicStatus('Retry');
         restartTimerRef.current = window.setTimeout(() => {
           startRecognitionRef.current();
-        }, 700);
+        }, 350);
       }
     }
-  }, [appendTurn, flushPendingUtterance, teardownRecognition]);
+  }, [appendTurn, flushPendingUtterance, stopSpeechNow, teardownRecognition]);
 
   startRecognitionRef.current = startRecognition;
 
@@ -402,39 +442,53 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
         return;
       }
 
+      stopSpeechNow();
       isSpeakingRef.current = true;
       setIsSpeaking(true);
-      clearTimers();
-      teardownRecognition();
-      window.speechSynthesis.cancel();
+
+      // Keep mic listening during speech for immediate barge-in interruption.
+      if ((sessionActiveRef.current || wakeWordRef.current) && !recognitionRef.current) {
+        startRecognitionRef.current();
+      }
 
       const utterance = new SpeechSynthesisUtterance(text);
       const voice = pickNaturalVoice();
       if (voice) utterance.voice = voice;
-      utterance.rate = 0.98;
-      utterance.pitch = 1.0;
+      utterance.rate = 1.12;
+      utterance.pitch = 1.02;
 
+      let completed = false;
       const finishSpeech = () => {
+        if (completed) return;
+        completed = true;
+        if (speechWatchdogRef.current !== null) {
+          window.clearTimeout(speechWatchdogRef.current);
+          speechWatchdogRef.current = null;
+        }
         isSpeakingRef.current = false;
         setIsSpeaking(false);
         if (endCallAfter) {
           sessionActiveRef.current = false;
           setIsSessionActive(false);
-        }
-        if (sessionActiveRef.current || wakeWordRef.current) {
-          restartTimerRef.current = window.setTimeout(() => {
-            startRecognitionRef.current();
-          }, 350);
-        } else {
-          setMicStatus('Idle');
+          if (!wakeWordRef.current) {
+            teardownRecognition();
+            setMicStatus('Idle');
+          }
+        } else if (sessionActiveRef.current || wakeWordRef.current) {
+          startRecognitionRef.current();
         }
       };
 
       utterance.onend = finishSpeech;
       utterance.onerror = finishSpeech;
+
+      // Guard against browser SpeechSynthesis getting stuck without firing onend.
+      const estMs = Math.min(16000, Math.max(2500, text.length * 75));
+      speechWatchdogRef.current = window.setTimeout(finishSpeech, estMs);
+
       window.speechSynthesis.speak(utterance);
     },
-    [clearTimers, teardownRecognition]
+    [stopSpeechNow, teardownRecognition]
   );
 
   speakRef.current = speakResponse;
@@ -446,14 +500,10 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       clearTimers();
       pendingUtteranceRef.current = '';
       setInterimText('');
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
-      isSpeakingRef.current = false;
-      setIsSpeaking(false);
+      stopSpeechNow();
 
       if (wakeWordRef.current) {
-        restartTimerRef.current = window.setTimeout(() => startRecognition(), 300);
+        restartTimerRef.current = window.setTimeout(() => startRecognition(), 200);
       } else {
         teardownRecognition();
         setMicStatus('Idle');
@@ -472,9 +522,10 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     setWakeWordEnabled(next);
 
     if (next) {
-      if (!isSpeakingRef.current) startRecognition();
+      startRecognition();
     } else if (!sessionActiveRef.current) {
       clearTimers();
+      stopSpeechNow();
       teardownRecognition();
       setMicStatus('Idle');
     }
@@ -485,12 +536,10 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       sessionActiveRef.current = false;
       wakeWordRef.current = false;
       clearTimers();
+      stopSpeechNow();
       teardownRecognition();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
     };
-  }, [clearTimers, teardownRecognition]);
+  }, [clearTimers, stopSpeechNow, teardownRecognition]);
 
   const latestResponse = turns.find((t) => t.speaker !== 'Caller');
 
@@ -536,7 +585,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
             Voice Out: {voiceReplyEnabled ? 'On' : 'Off'}
           </button>
           <span className="text-[11px] text-slate-300">
-            Mic: {isSpeaking ? 'Speaking' : micStatus}
+            Mic: {isSpeaking ? 'Speaking (Barge-In)' : micStatus}
           </span>
         </div>
       </div>
