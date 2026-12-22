@@ -109,7 +109,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       setEscalatedToRph(true);
       setTurns((prev) => [
         callerTurn,
-        { id: `e-${Date.now() + 1}`, speaker: 'RPh Escalation', text: refusal, stageAction: 'Clinical Verification' },
+        { id: `e-${Date.now() + 1}`, speaker: 'RPh Escalation' as const, text: refusal, stageAction: 'Clinical Verification' },
         ...prev,
       ].slice(0, 6));
       speakResponse(refusal);
@@ -147,7 +147,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
 
     setTurns((prev) => [
       callerTurn,
-      { id: `a-${Date.now() + 1}`, speaker: 'SmartRx Agent', text: reply, stageAction: targetStage },
+      { id: `a-${Date.now() + 1}`, speaker: 'SmartRx Agent' as const, text: reply, stageAction: targetStage },
       ...prev,
     ].slice(0, 6));
     speakResponse(reply);
@@ -324,4 +324,5 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     </section>
   );
 };
+
 
