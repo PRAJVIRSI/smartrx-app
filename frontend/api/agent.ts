@@ -65,6 +65,10 @@ function detectExplicitStageCommand(message: string): string | undefined {
   return undefined;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'POST') {
     res.statusCode = 405;
@@ -132,41 +136,72 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     },
   ];
 
+  const primaryModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  const models = Array.from(new Set([primaryModel, 'gemini-2.5-flash-lite', 'gemini-2.5-flash']));
+
   try {
-    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    let lastStatus = 503;
+    let lastErrText = '';
+    let data: { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> } | null = null;
 
-    const upstream = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: systemInstruction }] },
-        contents,
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 200,
-        },
-      }),
-    });
+    for (const model of models) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-    if (!upstream.ok) {
-      const errText = await upstream.text();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: systemInstruction }] },
+            contents,
+            generationConfig: {
+              temperature: 0.7,
+              maxOutputTokens: 200,
+            },
+          }),
+        });
+
+        if (upstream.ok) {
+          data = (await upstream.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          break;
+        }
+
+        lastStatus = upstream.status;
+        lastErrText = await upstream.text();
+
+        if (upstream.status !== 503 && upstream.status !== 429) {
+          res.statusCode = 502;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(
+            JSON.stringify({
+              error: `Gemini API error: ${upstream.status}`,
+              details: lastErrText.slice(0, 300),
+            })
+          );
+          return;
+        }
+
+        if (attempt === 0) {
+          await sleep(400 + Math.floor(Math.random() * 250));
+        }
+      }
+
+      if (data) break;
+    }
+
+    if (!data) {
       res.statusCode = 502;
       res.setHeader('Content-Type', 'application/json');
       res.end(
         JSON.stringify({
-          error: `Gemini API error: ${upstream.status}`,
-          details: errText.slice(0, 300),
+          error: `Gemini API error: ${lastStatus}`,
+          details: lastErrText.slice(0, 300),
         })
       );
       return;
     }
-
-    const data = (await upstream.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
 
     const reply =
       data.candidates?.[0]?.content?.parts
