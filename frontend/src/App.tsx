@@ -678,8 +678,8 @@ const AppInner: React.FC = () => {
             {currentUser.fullName} · {currentUser.role}
           </span>
         </div>
-        <div className="flex w-full items-center justify-start gap-1 overflow-x-auto whitespace-nowrap">
-          <nav className="flex shrink-0 items-center gap-1">
+        <div className="flex w-full items-center justify-between gap-2 overflow-x-auto whitespace-nowrap">
+          <nav className="flex flex-1 items-center justify-between gap-1.5">
             {(
               [
                 ['home', 'Home'],
@@ -700,7 +700,7 @@ const AppInner: React.FC = () => {
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`shrink-0 whitespace-nowrap rounded px-2 py-1 text-xs font-semibold transition ${
+                className={`shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-xs font-semibold transition ${
                   activeTab === id ? 'bg-[#1f6b5b] text-white' : 'text-[#c0ceca] hover:bg-[#243532] hover:text-white'
                 }`}
               >
@@ -708,18 +708,18 @@ const AppInner: React.FC = () => {
               </button>
             ))}
           </nav>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex flex-1 items-center justify-between gap-1.5">
             <button
               type="button"
               onClick={() => setShowRoleSwitcher((v) => !v)}
-              className="shrink-0 whitespace-nowrap rounded px-2 py-1 text-xs font-semibold text-[#c0ceca] transition hover:bg-[#243532] hover:text-white"
+              className="shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-xs font-semibold text-[#c0ceca] transition hover:bg-[#243532] hover:text-white"
             >
               Switch Role
             </button>
             <button
               type="button"
               onClick={() => setPinLocked(true)}
-              className="shrink-0 whitespace-nowrap rounded px-2 py-1 text-xs font-semibold text-[#c0ceca] transition hover:bg-[#243532] hover:text-white"
+              className="shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-xs font-semibold text-[#c0ceca] transition hover:bg-[#243532] hover:text-white"
             >
               PIN Lock
             </button>
@@ -1735,6 +1735,7 @@ const App: React.FC = () => (
 );
 
 export default App;
+
 
 
 
