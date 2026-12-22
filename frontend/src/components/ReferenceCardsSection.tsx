@@ -14,55 +14,113 @@ interface ReferenceCard {
 
 interface RegimenPreset {
   id: string;
+  category: 'Antibiotic' | 'Corticosteroid' | 'Analgesic/Antipyretic';
   label: string;
   mgPerKgPerDay: number;
   dosesPerDay: number;
   defaultConcMgPer5Ml: number;
   maxSingleMg: number;
   maxDailyMg: number;
+  durationHint: string;
   note: string;
 }
 
 const REGIMEN_PRESETS: RegimenPreset[] = [
   {
     id: 'amox-aom-high',
-    label: 'Amoxicillin — AOM / CAP (High-Dose)',
+    category: 'Antibiotic',
+    label: 'Amoxicillin — Acute Otitis Media (High-Dose 90 mg/kg/day)',
     mgPerKgPerDay: 90,
     dosesPerDay: 2,
     defaultConcMgPer5Ml: 400,
     maxSingleMg: 1500,
     maxDailyMg: 3000,
-    note: 'Verify indication, allergy status, and local stewardship/step-therapy rules.',
+    durationHint: 'Typically 5–10 days (age/severity dependent)',
+    note: 'Check indication, penicillin allergy history, and local stewardship/step-therapy rules.',
   },
   {
     id: 'amox-strep',
-    label: 'Amoxicillin — Group A Strep Pharyngitis',
+    category: 'Antibiotic',
+    label: 'Amoxicillin — Group A Strep Pharyngitis (50 mg/kg/day)',
     mgPerKgPerDay: 50,
     dosesPerDay: 1,
     defaultConcMgPer5Ml: 250,
     maxSingleMg: 1000,
     maxDailyMg: 1000,
-    note: 'Confirm once-daily vs BID regimen with pharmacist clinical check.',
+    durationHint: 'Typically 10 days',
+    note: 'Confirm once-daily vs BID regimen and verify max dose with pharmacist.',
+  },
+  {
+    id: 'amox-clav-bd',
+    category: 'Antibiotic',
+    label: 'Amoxicillin/Clavulanate — AOM / Sinusitis (90 mg/kg/day amox)',
+    mgPerKgPerDay: 90,
+    dosesPerDay: 2,
+    defaultConcMgPer5Ml: 400,
+    maxSingleMg: 1500,
+    maxDailyMg: 3000,
+    durationHint: 'Typically 5–10 days',
+    note: 'Verify ratio (e.g., 7:1 BID) so clavulanate GI tolerance stays within limits.',
   },
   {
     id: 'ceph-skin',
-    label: 'Cephalexin — Skin / Soft Tissue / UTI',
+    category: 'Antibiotic',
+    label: 'Cephalexin — Skin / Soft Tissue (50 mg/kg/day)',
     mgPerKgPerDay: 50,
     dosesPerDay: 3,
     defaultConcMgPer5Ml: 250,
     maxSingleMg: 500,
     maxDailyMg: 2000,
-    note: 'Check penicillin/beta-lactam cross-reactivity and renal adjustment.',
+    durationHint: 'Typically 5–10 days',
+    note: 'Verify beta-lactam cross-reactivity and divided frequency on Rx.',
   },
   {
-    id: 'azithro-std',
+    id: 'cefprozil-aom',
+    category: 'Antibiotic',
+    label: 'Cefprozil — AOM / Pharyngitis (30 mg/kg/day)',
+    mgPerKgPerDay: 30,
+    dosesPerDay: 2,
+    defaultConcMgPer5Ml: 250,
+    maxSingleMg: 500,
+    maxDailyMg: 1000,
+    durationHint: 'Typically 5–10 days',
+    note: 'Check suspension strength (125 mg/5 mL vs 250 mg/5 mL) before dispensing.',
+  },
+  {
+    id: 'azithro-day1',
+    category: 'Antibiotic',
     label: 'Azithromycin — Day 1 Loading (10 mg/kg)',
     mgPerKgPerDay: 10,
     dosesPerDay: 1,
     defaultConcMgPer5Ml: 200,
     maxSingleMg: 500,
     maxDailyMg: 500,
-    note: 'Typical Day 1 loading dose; maintenance is often 5 mg/kg/day x 4 days.',
+    durationHint: 'Day 1 load; maintenance often 5 mg/kg x 4 days',
+    note: 'Confirm whether Rx is Day 1 loading or maintenance course; check QT/interaction flags.',
+  },
+  {
+    id: 'dex-croup',
+    category: 'Corticosteroid',
+    label: 'Dexamethasone — Croup / Airway (0.6 mg/kg single dose)',
+    mgPerKgPerDay: 0.6,
+    dosesPerDay: 1,
+    defaultConcMgPer5Ml: 5,
+    maxSingleMg: 12,
+    maxDailyMg: 12,
+    durationHint: 'Usually single dose (confirm orders/protocol)',
+    note: 'Enter concentration as mg per 5 mL (e.g., 1 mg/mL = 5 mg/5 mL). Verify exact Rx strength.',
+  },
+  {
+    id: 'acetaminophen-fever',
+    category: 'Analgesic/Antipyretic',
+    label: 'Acetaminophen — Fever / Pain (45 mg/kg/day ÷ 3–4x)',
+    mgPerKgPerDay: 45,
+    dosesPerDay: 3,
+    defaultConcMgPer5Ml: 160,
+    maxSingleMg: 1000,
+    maxDailyMg: 4000,
+    durationHint: 'PRN q4–6h; do not exceed max daily total',
+    note: 'Check all combination cold/flu products for duplicate acetaminophen.',
   },
 ];
 
@@ -164,7 +222,8 @@ export const ReferenceCardsSection: React.FC = () => {
 
   const calculation = useMemo(() => {
     const kg = Math.max(0, Number(weightKg) || 0);
-    const concPerMl = Math.max(1, (Number(concMgPer5Ml) || 250) / 5);
+    const lb = kg * 2.20462;
+    const concPerMl = Math.max(0.01, (Number(concMgPer5Ml) || 250) / 5);
     const rawDailyMg = kg * preset.mgPerKgPerDay;
     const cappedDailyMg = Math.min(rawDailyMg, preset.maxDailyMg);
     const rawSingleMg = cappedDailyMg / preset.dosesPerDay;
@@ -174,9 +233,10 @@ export const ReferenceCardsSection: React.FC = () => {
 
     return {
       kg,
-      cappedDailyMg: Math.round(cappedDailyMg),
-      cappedSingleMg: Math.round(cappedSingleMg),
-      mlPerDose: Number(mlPerDose.toFixed(1)),
+      lb: Number(lb.toFixed(1)),
+      cappedDailyMg: Number(cappedDailyMg.toFixed(2)),
+      cappedSingleMg: Number(cappedSingleMg.toFixed(2)),
+      mlPerDose: Number(mlPerDose.toFixed(2)),
       hitCap,
     };
   }, [weightKg, concMgPer5Ml, preset]);
@@ -278,9 +338,9 @@ export const ReferenceCardsSection: React.FC = () => {
           <div className="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-xl overflow-hidden">
             <div className="bg-[#111c19] text-white px-5 py-3.5 flex items-center justify-between">
               <div>
-                <h4 className="text-sm font-semibold">Pediatric Dose Calculator (Demo Check)</h4>
+                <h4 className="text-sm font-semibold">Pediatric Dose Calculator (Demo Math Aid)</h4>
                 <p className="text-[11px] text-emerald-300">
-                  Synthetic verification aid — confirm against RxVigilance / Lexidrug / SickKids
+                  Not an official prescribing engine — confirm against RxVigilance, Lexidrug &amp; SickKids
                 </p>
               </div>
               <button
@@ -302,7 +362,7 @@ export const ReferenceCardsSection: React.FC = () => {
                 >
                   {REGIMEN_PRESETS.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.label}
+                      [{p.category}] {p.label}
                     </option>
                   ))}
                 </select>
@@ -310,7 +370,9 @@ export const ReferenceCardsSection: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Weight (kg)</label>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Weight (kg) <span className="font-normal text-slate-400">≈ {calculation.lb} lb</span>
+                  </label>
                   <input
                     type="number"
                     min="1"
@@ -324,8 +386,8 @@ export const ReferenceCardsSection: React.FC = () => {
                   <label className="block font-semibold text-slate-700 mb-1">Suspension (mg / 5 mL)</label>
                   <input
                     type="number"
-                    min="50"
-                    step="25"
+                    min="1"
+                    step="5"
                     value={concMgPer5Ml}
                     onChange={(e) => setConcMgPer5Ml(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900"
@@ -346,9 +408,13 @@ export const ReferenceCardsSection: React.FC = () => {
                     {calculation.cappedDailyMg} mg/day ({preset.dosesPerDay}x/day)
                   </span>
                 </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Typical duration note:</span>
+                  <span className="font-medium text-slate-700">{preset.durationHint}</span>
+                </div>
                 {calculation.hitCap && (
                   <p className="text-amber-700 font-medium pt-1">
-                    Capped at max reference threshold ({preset.maxSingleMg} mg/dose, {preset.maxDailyMg} mg/day).
+                    Capped at reference max ({preset.maxSingleMg} mg/dose, {preset.maxDailyMg} mg/day).
                   </p>
                 )}
                 <p className="text-slate-500 pt-1">{preset.note}</p>
