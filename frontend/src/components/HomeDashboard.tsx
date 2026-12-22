@@ -1,4 +1,5 @@
-﻿import { ReferenceCardsSection } from './ReferenceCardsSection';
+﻿import { SmartRxVoiceAgentBar } from './SmartRxVoiceAgentBar';
+import { ReferenceCardsSection } from './ReferenceCardsSection';
 import React, { useMemo } from 'react';
 import type { RxRecord, WorkflowStage } from '../types/smartrx';
 import { WORKFLOW_STAGES } from '../types/smartrx';
@@ -234,5 +235,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       </div>
   );
 };
+
 
 
