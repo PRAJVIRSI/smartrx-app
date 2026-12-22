@@ -97,7 +97,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         urgentWaiters={urgentWaiters}
         highFlags={highFlags}
         pickupQueue={pickupQueue}
-        onOpenStage={onOpenStage}
+        onOpenStage={(stage) => onOpenStage(stage as WorkflowStage)}
         onUploadClick={onUploadClick}
       />
 
@@ -205,6 +205,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       </div>
   );
 };
+
 
 
 
