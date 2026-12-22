@@ -1,4 +1,5 @@
-﻿import React, { useMemo } from 'react';
+﻿import { ReferenceCardsSection } from './ReferenceCardsSection';
+import React, { useMemo } from 'react';
 import type { RxRecord, WorkflowStage } from '../types/smartrx';
 import { WORKFLOW_STAGES } from '../types/smartrx';
 import {
@@ -229,53 +230,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       </div>
 
       {/* Upcoming Due Prescriptions */}
-      <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
-            Next Due Prescriptions (Waiters &amp; Priority)
-          </h3>
-          <span className="text-xs text-slate-500">Sorted by promise time</span>
-        </div>
-        <div className="divide-y divide-slate-100">
-          {upcomingDue.length === 0 ? (
-            <div className="px-5 py-8 text-center text-sm text-slate-500">
-              No prescriptions in queue yet. Go to the <strong>Intake</strong> tab to upload a prescription or load a demo prescription.
-            </div>
-          ) : (
-            upcomingDue.map((rx) => {
-              const bucket = getPromiseBucket(rx.dueAt, nowMs, rx.promiseTimeCode);
-              const meta = PROMISE_BUCKETS.find((b) => b.key === bucket) ?? PROMISE_BUCKETS[6];
-              return (
-                <button
-                  key={rx.id}
-                  type="button"
-                  onClick={() => onSelectRx(rx.id)}
-                  className="w-full px-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-emerald-50/50 text-left transition-colors cursor-pointer"
-                >
-                  <div className="min-w-[200px]">
-                    <div className="font-semibold text-slate-900 text-sm">
-                      {rx.fields.patientName || 'Unnamed Patient'}{' '}
-                      <span className="font-normal text-slate-400">· {rx.fields.rxNumber}</span>
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {rx.fields.drugName || 'Pending Entry'} {rx.fields.strength}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-semibold">
-                      {rx.stage}
-                    </span>
-                    <span className={`px-2.5 py-1 rounded-full border text-xs font-bold tabular-nums ${meta.accent}`}>
-                      {rx.promiseTimeCode ? `${rx.promiseTimeCode} · ` : ''}
-                      {formatTimeRemaining(rx.dueAt, nowMs)}
-                    </span>
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
-      </div>
-    </div>
+      <ReferenceCardsSection />
   );
 };
+
