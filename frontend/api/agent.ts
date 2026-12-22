@@ -52,6 +52,19 @@ function readJsonBody(req: IncomingMessage): Promise<AgentRequestBody> {
   });
 }
 
+function detectExplicitStageCommand(message: string): string | undefined {
+  const m = message.toLowerCase();
+  const wantsNavigation = /\b(open|go to|take me to|show me|navigate to|switch to|view)\b/.test(m);
+  if (!wantsNavigation) return undefined;
+
+  if (/\bintake\b/.test(m)) return 'Intake';
+  if (/\bdata\s*entry\b/.test(m)) return 'Data Entry';
+  if (/\bfilling\b/.test(m)) return 'Filling';
+  if (/\bpickup\b/.test(m)) return 'Pickup';
+  if (/\badjudication\b/.test(m)) return 'Adjudication';
+  return undefined;
+}
+
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'POST') {
     res.statusCode = 405;
@@ -84,9 +97,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     res.end(
       JSON.stringify({
         reply:
-          'That requires pharmacist authority—I cannot perform data/clinical verification, counselling, medical/interaction advice, or accept a verbal prescription. I am flagging this for the pharmacist.',
+          "That's something only our pharmacist can handle—I'm not authorized to do data or clinical verification, counselling, dosing or interaction advice, or take a verbal prescription. Let me get the pharmacist for you.",
         escalateToRph: true,
-        targetStage: 'Clinical Verification',
+        targetStage: undefined,
       })
     );
     return;
@@ -96,24 +109,20 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   if (!apiKey) {
     res.statusCode = 503;
     res.setHeader('Content-Type', 'application/json');
-    res.end(
-      JSON.stringify({
-        error: 'GEMINI_API_KEY is not configured in Vercel Environment Variables.',
-      })
-    );
+    res.end(JSON.stringify({ error: 'GEMINI_API_KEY is not configured in Vercel.' }));
     return;
   }
 
   const q = body.queueContext || {};
   const systemInstruction =
-    (body.systemGuardrail ||
-      'You are SmartRx AI Agent acting strictly as a Pharmacy Assistant.') +
-    ` Live queue context (synthetic demo): totalRx=${q.totalRx ?? 0}, overdue=${q.overdueCount ?? 0}, urgentWaiters=${q.urgentWaiters ?? 0}, highFlags=${q.highFlags ?? 0}, pickup=${q.pickupQueue ?? 0}. ` +
-    'Answer naturally and concisely in 1-3 sentences. You may discuss general pharmacy assistant topics (walk-in flu shot availability policies, hours, refill intake, queue counts, general conversation). ' +
-    'Never perform clinical/data verification, counselling, dosing/interaction advice, or accept verbal prescriptions from a doctor.';
+    'You are SmartRx AI Agent, a warm, natural, human-sounding Pharmacy Assistant answering phone calls at a busy Ontario pharmacy. ' +
+    'Speak concisely and conversationally (1 to 3 short sentences, no markdown bullets, no robotic phrasing). ' +
+    'You can chat naturally about general topics and handle all pharmacy assistant questions (hours, walk-in flu/COVID shot policies, refill intake, pickup readiness, queue counts, callbacks). ' +
+    `Live queue snapshot: ${q.totalRx ?? 0} total Rx, ${q.overdueCount ?? 0} overdue, ${q.urgentWaiters ?? 0} urgent waiters, ${q.highFlags ?? 0} high flags, ${q.pickupQueue ?? 0} ready for pickup. ` +
+    'STRICT RULE: Never perform data verification, clinical verification, counselling, dosing/interaction advice, medical diagnosis, or accept verbal prescriptions from a doctor. Politely redirect those to the pharmacist.';
 
   const contents = [
-    ...(body.history || []).slice(-6).map((t) => ({
+    ...(body.history || []).slice(-8).map((t) => ({
       role: t.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: t.content }],
     })),
@@ -134,8 +143,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         system_instruction: { parts: [{ text: systemInstruction }] },
         contents,
         generationConfig: {
-          temperature: 0.6,
-          maxOutputTokens: 220,
+          temperature: 0.7,
+          maxOutputTokens: 200,
         },
       }),
     });
@@ -144,7 +153,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       const errText = await upstream.text();
       res.statusCode = 502;
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ error: `Gemini API error: ${upstream.status}`, details: errText.slice(0, 300) }));
+      res.end(
+        JSON.stringify({
+          error: `Gemini API error: ${upstream.status}`,
+          details: errText.slice(0, 300),
+        })
+      );
       return;
     }
 
@@ -158,14 +172,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       data.candidates?.[0]?.content?.parts
         ?.map((p) => p.text || '')
         .join('')
-        .trim() || 'I am here on the assistant line—how can I help with intake or queue status?';
+        .trim() || "I'm here—how can I help you today?";
 
-    let targetStage: string | undefined;
-    if (/pickup|ready/i.test(message)) targetStage = 'Pickup';
-    else if (/refill|intake|upload|vaccin|flu/i.test(message)) targetStage = 'Intake';
-    else if (/fill|queue|waiter|overdue/i.test(message)) {
-      targetStage = (q.overdueCount ?? 0) > 0 ? 'Data Entry' : 'Filling';
-    }
+    const targetStage = detectExplicitStageCommand(message);
 
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/json');
@@ -176,4 +185,3 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Agent request failed' }));
   }
 }
-
