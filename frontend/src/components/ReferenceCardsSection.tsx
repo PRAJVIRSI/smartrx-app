@@ -31,11 +31,13 @@ const REFERENCE_CARDS: ReferenceCard[] = [
     accent: 'border-l-emerald-500',
   },
   {
-    id: 'rxfiles-cps',
-    badge: 'Drug Info',
-    title: 'CPS / RxFiles',
-    description: 'Quick monographs, dosing checks, and therapeutic comparison charts for dispensing review.',
-    url: 'https://www.myrxtx.ca/',
+    id: 'interactions-rxfiles',
+    badge: 'Interactions & Charts',
+    title: 'Drug Interactions & RxFiles',
+    description: 'Drug-drug interaction screening, quick monographs, dosing checks, and therapeutic comparison charts.',
+    url: 'https://www.drugs.com/drug_interactions.html',
+    primaryLabel: 'Interaction Checker',
+    secondaryUrl: { label: 'RxFiles Charts', url: 'https://www.rxfiles.ca/charts/' },
     accent: 'border-l-indigo-500',
   },
   {
@@ -56,11 +58,11 @@ const REFERENCE_CARDS: ReferenceCard[] = [
   },
   {
     id: 'pediatric-dosing',
-    badge: 'Clinical Calculator',
-    title: 'Pediatric Dosing Calculator',
-    description: 'Quick weight-based pediatric dosing verification for common oral suspensions and liquids.',
-    url: 'https://www.mdcalc.com/',
-    primaryLabel: 'Open Calculator',
+    badge: 'Ontario Pediatrics',
+    title: 'AboutKidsHealth (SickKids)',
+    description: 'Trusted Ontario pediatric dosing guidance, weight-based charts, and clinical dispensing references.',
+    url: 'https://www.aboutkidshealth.ca/',
+    primaryLabel: 'Open SickKids Guide',
     accent: 'border-l-cyan-500',
   },
 ];
@@ -74,7 +76,7 @@ export const ReferenceCardsSection: React.FC = () => {
             Pharmacy Reference Portals
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Direct access to co-pay cards, formulary, DPD, prescriber lookup, and dosing tools
+            Direct access to co-pay cards, formulary, interactions, DPD, CPSO, and pediatric dosing
           </p>
         </div>
         <span className="text-xs font-medium text-slate-600 bg-white px-2.5 py-1 rounded-md border border-slate-200 shadow-sm">
