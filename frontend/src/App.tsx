@@ -1726,17 +1726,22 @@ const AppInner: React.FC = () => {
           </div>
         </div>
       )}
-          <SmartRxFooter />
     </div>
   );
 };
 
 const App: React.FC = () => (
   <AppErrorBoundary>
-    <AppInner />
+    <div className="min-h-screen flex flex-col">
+      <div className="flex-1 flex flex-col">
+        <AppInner />
+      </div>
+      <SmartRxFooter />
+    </div>
   </AppErrorBoundary>
 );
 
 export default App;
+
 
 
