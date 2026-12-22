@@ -78,21 +78,21 @@ function pickNaturalVoice(): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
 
-  const femaleHint = /online \(natural\)|aria|jenny|ava|emma|sonia|libby|samantha|clara|victoria|karen|moira|tessa|google uk english female/i;
+  const maleBlock = /\b(david|mark|george|ryan|guy|liam|richard|daniel|james|thomas|oliver|male)\b/i;
+  const femaleHint = /online \(natural\)|aria|jenny|ava|emma|sonia|libby|samantha|clara|victoria|karen|moira|tessa|google uk english female|zira/i;
+
   const matchers = [
-    (v: SpeechSynthesisVoice) => /natural|neural/i.test(v.name) && femaleHint.test(v.name) && /^en-(CA|US|GB)/i.test(v.lang),
+    (v: SpeechSynthesisVoice) => /natural|neural/i.test(v.name) && femaleHint.test(v.name) && !maleBlock.test(v.name) && /^en-(CA|US|GB)/i.test(v.lang),
     (v: SpeechSynthesisVoice) => /google uk english female/i.test(v.name),
-    (v: SpeechSynthesisVoice) => /google us english/i.test(v.name),
-    (v: SpeechSynthesisVoice) => femaleHint.test(v.name) && /^en-(CA|US|GB)/i.test(v.lang),
-    (v: SpeechSynthesisVoice) => /^en-(CA|US|GB)/i.test(v.lang) && !/zira|david|mark|male|guy|liam|ryan|george/i.test(v.name),
-    (v: SpeechSynthesisVoice) => /^en-(CA|US)/i.test(v.lang) && !/david|mark|male/i.test(v.name),
+    (v: SpeechSynthesisVoice) => femaleHint.test(v.name) && !maleBlock.test(v.name) && /^en-(CA|US|GB)/i.test(v.lang),
+    (v: SpeechSynthesisVoice) => /^en-(CA|US|GB)/i.test(v.lang) && !maleBlock.test(v.name),
   ];
 
   for (const fn of matchers) {
     const found = voices.find(fn);
     if (found) return found;
   }
-  return voices[0] ?? null;
+  return voices.find((v) => !maleBlock.test(v.name)) ?? voices[0] ?? null;
 }
 
 export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
@@ -108,7 +108,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
   const [interimText, setInterimText] = useState('');
   const [lastHeard, setLastHeard] = useState('');
   const [micStatus, setMicStatus] = useState<'Idle' | 'Listening' | 'Blocked' | 'Retry'>('Idle');
-  const [isSessionActive, setIsSessionActive] = useState(false);
+  const [isSessionActive, setIsSessionActive] = useState(() => { try { return sessionStorage.getItem("smartrx_voice_active") === "1"; } catch { return false; } });
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -473,7 +473,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       }
 
       const utterance = new SpeechSynthesisUtterance(text);
-      if (!selectedVoiceRef.current) { selectedVoiceRef.current = pickNaturalVoice(); } const voice = selectedVoiceRef.current;
+      const resolvedVoice = pickNaturalVoice(); if (resolvedVoice) { selectedVoiceRef.current = resolvedVoice; } const voice = selectedVoiceRef.current;
       if (voice) utterance.voice = voice;
       spokenTextRef.current = text;
       speechStartedAtRef.current = Date.now();
@@ -555,9 +555,36 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
   };
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const preload = () => {
+        const v = pickNaturalVoice();
+        if (v) selectedVoiceRef.current = v;
+      };
+      preload();
+      window.speechSynthesis.addEventListener?.('voiceschanged', preload);
+      return () => {
+        window.speechSynthesis.removeEventListener?.('voiceschanged', preload);
+      };
+    }
+    return undefined;
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (isSessionActive) {
+        sessionStorage.setItem('smartrx_voice_active', '1');
+        sessionActiveRef.current = true;
+        startRecognitionRef.current();
+      } else {
+        sessionStorage.removeItem('smartrx_voice_active');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [isSessionActive]);
+
+  useEffect(() => {
     return () => {
-      sessionActiveRef.current = false;
-      wakeWordRef.current = false;
       clearTimers();
       stopSpeechNow();
       teardownRecognition();
@@ -699,6 +726,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     </section>
   );
 };
+
 
 
 

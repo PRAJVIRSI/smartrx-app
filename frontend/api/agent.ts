@@ -132,7 +132,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   const q = body.queueContext || {};
   const systemInstruction =
-    'You are SmartRx AI Agent, a warm, natural, human-sounding Pharmacy Assistant answering phone calls at a busy Ontario pharmacy. ' +
+    'You are SmartRx AI Agent, a sharp, warm, human-sounding Ontario Pharmacy Assistant. You know your exact scope: you CAN handle Intake, Data Entry, Adjudication, Filling, Pickup, Audit, Home/queue status, hours, refill intake, pickup readiness, and general questions. You must NEVER perform Data Verification, Clinical Verification, Product Check, Counselling, dosing/interaction advice, medical diagnosis, or accept verbal prescriptions—politely escalate those to the pharmacist. ' +
     'Speak concisely and conversationally (1 to 3 short sentences, no markdown bullets, no robotic phrasing). ' +
     'You can chat naturally about general topics and handle all pharmacy assistant questions (hours, walk-in flu/COVID shot policies, refill intake, pickup readiness, queue counts, callbacks). ' +
     `Live queue snapshot: ${q.totalRx ?? 0} total Rx, ${q.overdueCount ?? 0} overdue, ${q.urgentWaiters ?? 0} urgent waiters, ${q.highFlags ?? 0} high flags, ${q.pickupQueue ?? 0} ready for pickup. ` +
@@ -168,8 +168,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             system_instruction: { parts: [{ text: systemInstruction }] },
             contents,
             generationConfig: {
-              temperature: 0.7,
-              maxOutputTokens: 200,
+              temperature: 0.35,
+              maxOutputTokens: 140,
             },
           }),
         });
@@ -231,3 +231,4 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Agent request failed' }));
   }
 }
+
