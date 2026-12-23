@@ -59,10 +59,10 @@ const HARD_BLOCK_PATTERNS = [
 ];
 
 const WAKE_WORD_REGEX =
-  /\b(hey|hi|hello|okay|ok|yo)\s+(smart\s*r\s*x|smart\s*rx|smartex|smart\s*rex|sart\s*rx|sartrx|start\s*rx|smart\s*x|ai\s*agent|agent)\b/i;
+  /\b(?:hey|hi|hello|okay|ok|yo|alright)\s+(?:smart\s*rx|smartrx|agent|assistant|pharmacy\s*ai|ai|rx)\b|\b(?:smart\s*rx|smartrx)\s+(?:wake\s*up|listen|here|please)\b/i;
 
 const GOODBYE_REGEX =
-  /\b(okay\s+bye|ok\s+bye|goodbye|bye\s+bye|see\s+you|see\s+ya|talk\s+later|hang\s+up|end\s+call|that's\s+all\s+thanks?)\b/i;
+  /\b(?:bye(?:\s*bye)?|okay\s*bye|ok\s*bye|good\s*bye|goodbye|see\s*(?:ya|you)(?:\s*(?:later|soon|around|bit))?|catch\s*you\s*later|talk\s*(?:to\s*you\s*)?later|ttyl|hang\s*up|end\s*(?:the\s*)?call|stop\s*(?:the\s*)?call|close\s*(?:the\s*)?call|disconnect|we(?:'re|\s*are)\s*(?:done|good|all\s*set)|that(?:'s|\s*is)\s*(?:all|it)|i(?:'m|\s*am)\s*(?:done|good|all\s*set)|thanks?\s*(?:bye|that(?:'s|\s*is)\s*all)|no\s*more\s*questions?)\b/i;
 
 function getSpeechCtor(): SpeechRecognitionCtor | null {
   if (typeof window === 'undefined') return null;
@@ -840,3 +840,4 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     </section>
   );
 };
+
