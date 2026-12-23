@@ -1247,6 +1247,170 @@ const AppInner: React.FC = () => {
     return () => window.removeEventListener("smartrx:agent-action", onAction);
   }, []);
 
+  
+  // smartrx:agent-action-v2 — single-step screen-aware DOM action executor (no auto-chaining)
+  useEffect(() => {
+    let busy = false;
+    const norm = (s: string | null | undefined) => (s || "").toLowerCase().replace(/[^a-z0-9#]+/g, " ").trim();
+
+    const getVisibleTargets = (): HTMLElement[] => {
+      const raw = Array.from(document.querySelectorAll("button, [role=button], label, a[href], [data-testid]")) as HTMLElement[];
+      return raw.filter((el) => {
+        const style = window.getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+        const r = el.getBoundingClientRect();
+        const disabled = Boolean((el as HTMLButtonElement).disabled) || el.getAttribute("aria-disabled") === "true";
+        return r.width > 4 && r.height > 4 && !disabled;
+      });
+    };
+
+    const scoreCandidate = (el: HTMLElement, keywords: string[], exactIdx?: number): number => {
+      const text = norm(el.innerText || el.textContent);
+      const aria = norm(el.getAttribute("aria-label"));
+      const tid = norm(el.getAttribute("data-testid"));
+      const combined = `${text} ${aria} ${tid}`.trim();
+      if (!combined) return -1;
+      if (/talk to agent|mute|end call|wake word|send$/i.test(text) && !keywords.some((k) => text.includes(k))) return -1;
+
+      let score = 0;
+      for (const kw of keywords) {
+        if (combined === kw) score += 10;
+        else if (combined.includes(kw)) score += kw.includes(" ") ? 6 : 3;
+      }
+      if (exactIdx !== undefined) {
+        const hasIdx = new RegExp(`(?:^|\\s)#?${exactIdx}(?:\\s|$)`).test(combined) || combined.includes(`demo ${exactIdx}`);
+        if (hasIdx) score += 8;
+        else if (/[123]/.test(combined)) score -= 4;
+      }
+      if (el.tagName === "BUTTON" || el.getAttribute("role") === "button") score += 2;
+      return score;
+    };
+
+    const clickBest = (keywords: string[], exactIdx?: number) => {
+      const candidates = getVisibleTargets();
+      let best: { el: HTMLElement; score: number } | null = null;
+      for (const el of candidates) {
+        const s = scoreCandidate(el, keywords, exactIdx);
+        if (s > 0 && (!best || s > best.score)) best = { el, score: s };
+      }
+      if (!best) return { ok: false, label: "" };
+      best.el.scrollIntoView({ block: "nearest", behavior: "auto" });
+      best.el.click();
+      const label = (best.el.getAttribute("aria-label") || best.el.textContent || "control").replace(/\s+/g, " ").trim();
+      return { ok: true, label };
+    };
+
+    const setNativeValue = (el: HTMLInputElement | HTMLSelectElement, val: string) => {
+      const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      const desc = Object.getOwnPropertyDescriptor(proto, "value");
+      if (desc && desc.set) desc.set.call(el, val);
+      else el.value = val;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+
+    const setPromiseMinutes = (mins?: number) => {
+      if (!mins) return false;
+      const fields = Array.from(document.querySelectorAll("input, select")) as (HTMLInputElement | HTMLSelectElement)[];
+      const target = fields.find((el) =>
+        /promise|due|eta|time|min/i.test(`${el.name || ""} ${el.id || ""} ${el.getAttribute("placeholder") || ""} ${el.getAttribute("aria-label") || ""}`)
+      );
+      if (!target) return false;
+      if (target instanceof HTMLSelectElement) {
+        const opt = Array.from(target.options).find((o) => new RegExp(`\\b${mins}\\b`).test(`${o.value} ${o.text}`));
+        if (!opt) return false;
+        setNativeValue(target, opt.value);
+      } else {
+        setNativeValue(target, String(mins));
+      }
+      return true;
+    };
+
+    const onAction = (ev: Event) => {
+      const d = ((ev as CustomEvent<{ action?: string; stage?: string; demoIndex?: number; promiseMinutes?: number }>).detail) || {};
+      const action = d.action || "";
+      if (busy) {
+        window.dispatchEvent(new CustomEvent("smartrx:agent-action-result", { detail: { action, ok: false, detail: "Still finishing the previous screen action." } }));
+        return;
+      }
+      busy = true;
+      let res = { ok: false, detail: "No matching control found on the current screen." };
+
+      try {
+        if (action === "open_stage") {
+          const stage = (d.stage || "").toLowerCase();
+          const stageMap: Record<string, string[]> = {
+            intake: ["intake"],
+            data_entry: ["data entry", "entry"],
+            filling: ["filling", "fill"],
+            pickup: ["pickup", "pick up"],
+            audit: ["audit"],
+            home: ["dashboard", "home", "queue"]
+          };
+          const hit = clickBest(stageMap[stage] || [stage]);
+          res = hit.ok
+            ? { ok: true, detail: `Opened ${hit.label}.` }
+            : { ok: false, detail: `Could not find the ${stage.replace("_", " ")} tab on this screen.` };
+        } else if (action === "upload_rx") {
+          const hit = clickBest(["upload rx", "upload prescription", "scan rx", "scan", "choose file", "browse", "upload"]);
+          const input = document.querySelector("input[type=file]") as HTMLInputElement | null;
+          if (hit.ok) res = { ok: true, detail: `Clicked "${hit.label}". Choose your prescription file.` };
+          else if (input) { input.click(); res = { ok: true, detail: "Opened file picker. Choose your prescription file." }; }
+          else res = { ok: false, detail: "Upload/Scan Rx control is not visible on this screen." };
+        } else if (action === "demo_rx") {
+          const idx = d.demoIndex || 1;
+          const hit = clickBest(["demo", "sample", "rx", "prescription", "load"], idx);
+          res = hit.ok
+            ? { ok: true, detail: `Clicked "${hit.label}".` }
+            : { ok: false, detail: `Demo prescription ${idx} is not visible on this screen.` };
+        } else if (action === "auto_intake") {
+          const hit = clickBest(["auto intake", "extract intake", "populate intake", "intake"]);
+          const timed = setPromiseMinutes(d.promiseMinutes);
+          res = hit.ok
+            ? { ok: true, detail: `Clicked "${hit.label}"${timed ? ` (promise time: ${d.promiseMinutes}m)` : ""}.` }
+            : { ok: false, detail: "Auto Intake button is not visible on this screen." };
+        } else if (action === "set_promise_time") {
+          const mins = d.promiseMinutes || 30;
+          res = setPromiseMinutes(mins)
+            ? { ok: true, detail: `Set promise time to ${mins} minutes.` }
+            : { ok: false, detail: "Promise-time field is not visible on this screen." };
+        } else if (action === "send_to_data_entry") {
+          const hit = clickBest(["send to data entry", "move to data entry", "submit intake", "complete intake", "data entry"]);
+          res = hit.ok
+            ? { ok: true, detail: `Clicked "${hit.label}".` }
+            : { ok: false, detail: "Send to Data Entry button is not visible on this screen." };
+        } else if (action === "auto_data_entry") {
+          const hit = clickBest(["auto data entry", "auto fill", "populate entry", "data entry"]);
+          res = hit.ok
+            ? { ok: true, detail: `Clicked "${hit.label}".` }
+            : { ok: false, detail: "Auto Data Entry button is not visible on this screen." };
+        } else if (action === "submit_to_verification") {
+          const hit = clickBest(["submit to verification", "send to verification", "submit verification", "complete data entry"]);
+          res = hit.ok
+            ? { ok: true, detail: `Clicked "${hit.label}".` }
+            : { ok: false, detail: "Submit to Verification button is not visible on this screen." };
+        } else if (action === "confirm_fill") {
+          const hit = clickBest(["confirm fill", "complete fill", "finish fill", "fill"]);
+          res = hit.ok
+            ? { ok: true, detail: `Clicked "${hit.label}".` }
+            : { ok: false, detail: "Confirm Fill button is not visible on this screen." };
+        } else if (action === "complete_pickup") {
+          const hit = clickBest(["complete pickup", "confirm pickup", "release rx", "pickup"]);
+          res = hit.ok
+            ? { ok: true, detail: `Clicked "${hit.label}".` }
+            : { ok: false, detail: "Complete Pickup button is not visible on this screen." };
+        }
+      } finally {
+        window.setTimeout(() => { busy = false; }, 250);
+      }
+
+      window.dispatchEvent(new CustomEvent("smartrx:agent-action-result", { detail: Object.assign({ action }, res) }));
+    };
+
+    window.addEventListener("smartrx:agent-action", onAction);
+    return () => window.removeEventListener("smartrx:agent-action", onAction);
+  }, []);
+
   return (
                               <>
                                 <div className="space-y-2.5 rounded-xl border border-[#cfd9d4] bg-white p-4 text-xs">

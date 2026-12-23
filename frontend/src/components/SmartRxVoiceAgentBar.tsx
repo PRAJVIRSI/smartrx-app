@@ -66,27 +66,46 @@ const GOODBYE_REGEX =
 
 const RPH_BLOCKED_ACTION_REGEX = /\b(?:verify|verification|data\s*verification|clinical\s*verification|product\s*check|counsel|counselling|counseling|approve|sign\s*off)\b/i;
 
-type SingleStepActionResult = {
+type SingleStepActionResultV2 = {
   handled: boolean;
   blocked?: boolean;
   action?: string;
+  stage?: string;
   demoIndex?: number;
   promiseMinutes?: number;
   reply?: string;
 };
 
-function executeSingleStepUiAction(rawText: string): SingleStepActionResult {
+function executeSingleStepUiActionV2(rawText: string): SingleStepActionResultV2 {
   const q = (rawText || "").trim().toLowerCase();
   if (!q) return { handled: false };
-  if (RPH_BLOCKED_ACTION_REGEX.test(q) && !/submit\s*(?:to|for)\s*verification|send\s*to\s*(?:data\s*)?verification/i.test(q)) {
-    return { handled: true, blocked: true, reply: "That step requires a licensed Pharmacist (RPh). I cannot perform verification, product check, or counselling." };
+
+  if (RPH_BLOCKED_ACTION_REGEX.test(q) && !/(?:submit|send|push)\s*(?:it\s*)?(?:to|for)\s*(?:data\s*)?verification/i.test(q)) {
+    return {
+      handled: true,
+      blocked: true,
+      reply: "That step requires a licensed Pharmacist (RPh). I cannot perform verification, product check, or counselling."
+    };
   }
-  if (/\b(?:submit|send|push)\s*(?:it\s*)?(?:to|for)\s*(?:data\s*)?verification\b/i.test(q)) return { handled: true, action: "submit_to_verification" };
-  if (/\b(?:upload\s*rx|upload\s*prescription|open\s*upload|click\s*upload)\b/i.test(q)) return { handled: true, action: "upload_rx" };
-  const demoMatch = q.match(/\b(?:demo|prescription|rx)\s*(?:number\s*|#\s*)?(1|2|3|one|two|three)\b/i) || q.match(/\bload\s*demo\b/i);
-  if (demoMatch) {
+
+  const navMatch = q.match(/\b(?:open|go\s*to|switch\s*to|move\s*to|show)\s+(?:the\s*)?(intake|data\s*entry|filling|fill|pickup|pick\s*up|audit|dashboard|home)\b/i);
+  if (navMatch) {
+    const rawStage = navMatch[1].replace(/\s+/g, "_").toLowerCase();
+    const stage = rawStage === "fill" ? "filling" : rawStage === "pick_up" ? "pickup" : rawStage === "dashboard" ? "home" : rawStage;
+    return { handled: true, action: "open_stage", stage };
+  }
+
+  if (/\b(?:submit|send|push)\s*(?:it\s*)?(?:to|for)\s*(?:data\s*)?verification\b/i.test(q)) {
+    return { handled: true, action: "submit_to_verification" };
+  }
+  if (/\b(?:upload\s*rx|upload\s*prescription|scan\s*rx|scan\s*prescription|open\s*upload|click\s*upload|click\s*scan)\b/i.test(q)) {
+    return { handled: true, action: "upload_rx" };
+  }
+  const demoMatch = q.match(/\b(?:demo|sample|prescription|rx|load)\s*(?:prescription\s*|rx\s*)?(?:number\s*|#\s*)?(1|2|3|one|two|three)\b/i);
+  if (demoMatch || /\bload\s*demo\b/i.test(q)) {
     const map: Record<string, number> = { "1": 1, one: 1, "2": 2, two: 2, "3": 3, three: 3 };
-    return { handled: true, action: "demo_rx", demoIndex: demoMatch[1] ? (map[demoMatch[1].toLowerCase()] || 1) : 1 };
+    const token = demoMatch && demoMatch[1] ? demoMatch[1].toLowerCase() : "1";
+    return { handled: true, action: "demo_rx", demoIndex: map[token] || 1 };
   }
   if (/\b(?:auto\s*intake|process\s*(?:this\s*)?(?:prescription|rx)\s*intake|extract\s*intake)\b/i.test(q)) {
     const m = q.match(/\b(\d{1,3})\s*(?:min|mins|minutes|m)\b/i);
@@ -96,12 +115,23 @@ function executeSingleStepUiAction(rawText: string): SingleStepActionResult {
     const m = q.match(/\b(\d{1,3})\s*(?:min|mins|minutes|m)\b/i);
     return { handled: true, action: "set_promise_time", promiseMinutes: m ? Number(m[1]) : 30 };
   }
-  if (/\b(?:send|push|move|submit)\s*(?:it\s*)?(?:to|for)\s*data\s*entry\b/i.test(q)) return { handled: true, action: "send_to_data_entry" };
-  if (/\b(?:auto\s*data\s*entry|process\s*(?:data\s*)?entry|fill\s*data\s*entry)\b/i.test(q)) return { handled: true, action: "auto_data_entry" };
-  if (/\b(?:confirm\s*fill|complete\s*fill|fill\s*(?:the\s*)?(?:rx|prescription))\b/i.test(q)) return { handled: true, action: "confirm_fill" };
-  if (/\b(?:complete\s*pickup|confirm\s*pickup|push\s*pickup|finish\s*pickup|release\s*(?:rx|prescription))\b/i.test(q)) return { handled: true, action: "complete_pickup" };
+  if (/\b(?:send|push|move|submit)\s*(?:it\s*)?(?:to|for)\s*data\s*entry\b/i.test(q)) {
+    return { handled: true, action: "send_to_data_entry" };
+  }
+  if (/\b(?:auto\s*data\s*entry|process\s*(?:data\s*)?entry|fill\s*data\s*entry)\b/i.test(q)) {
+    return { handled: true, action: "auto_data_entry" };
+  }
+  if (/\b(?:confirm\s*fill|complete\s*fill|fill\s*(?:the\s*)?(?:rx|prescription))\b/i.test(q)) {
+    return { handled: true, action: "confirm_fill" };
+  }
+  if (/\b(?:complete\s*pickup|confirm\s*pickup|push\s*pickup|finish\s*pickup|release\s*(?:rx|prescription))\b/i.test(q)) {
+    return { handled: true, action: "complete_pickup" };
+  }
   return { handled: false };
 }
+
+
+
 
 
 function getSpeechCtor(): SpeechRecognitionCtor | null {
@@ -254,7 +284,10 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
       appendTurn({ id: `c-${Date.now()}-${seq}`, speaker: 'Caller', text: query });
 
       
-      const stepCmd = executeSingleStepUiAction(query);
+
+
+      
+      const stepCmd = executeSingleStepUiActionV2(query);
       if (stepCmd.handled) {
         if (stepCmd.blocked && stepCmd.reply) {
           setEscalatedToRph(true);
@@ -266,7 +299,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           const timer = window.setTimeout(() => {
             window.removeEventListener("smartrx:agent-action-result", onResult);
             resolve("No matching control responded on the current screen.");
-          }, 800);
+          }, 1200);
           const onResult = (ev: Event) => {
             const d = ((ev as CustomEvent<{ ok?: boolean; detail?: string }>).detail) || {};
             window.clearTimeout(timer);
@@ -275,7 +308,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           };
           window.addEventListener("smartrx:agent-action-result", onResult, { once: true });
           window.dispatchEvent(new CustomEvent("smartrx:agent-action", {
-            detail: { action: stepCmd.action, demoIndex: stepCmd.demoIndex, promiseMinutes: stepCmd.promiseMinutes }
+            detail: { action: stepCmd.action, stage: stepCmd.stage, demoIndex: stepCmd.demoIndex, promiseMinutes: stepCmd.promiseMinutes }
           }));
         });
         appendTurn({ id: `ui-${Date.now()}-${seq}`, speaker: "SmartRx Agent", text: replyText });
