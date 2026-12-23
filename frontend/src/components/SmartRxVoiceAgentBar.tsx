@@ -684,15 +684,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
             {isThinking ? 'Thinking...' : 'Send'}
           </button>
 
-          {onUploadClick && (
-            <button
-              type="button"
-              onClick={onUploadClick}
-              className="rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-200 px-3.5 py-2 text-xs font-semibold hover:bg-emerald-100 transition-colors cursor-pointer"
-            >
-              Intake Rx
-            </button>
-          )}
+
         </form>
 
         {wakeWordEnabled && lastHeard && (
@@ -726,6 +718,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     </section>
   );
 };
+
 
 
 
