@@ -64,6 +64,138 @@ const WAKE_WORD_REGEX =
 const GOODBYE_REGEX =
   /\b(?:bye(?:\s*bye)?|okay\s*bye|ok\s*bye|good\s*bye|goodbye|see\s*(?:ya|you)(?:\s*(?:later|soon|around|bit))?|catch\s*you\s*later|talk\s*(?:to\s*you\s*)?later|ttyl|hang\s*up|end\s*(?:the\s*)?call|stop\s*(?:the\s*)?call|close\s*(?:the\s*)?call|disconnect|we(?:'re|\s*are)\s*(?:done|good|all\s*set)|that(?:'s|\s*is)\s*(?:all|it)|i(?:'m|\s*am)\s*(?:done|good|all\s*set)|thanks?\s*(?:bye|that(?:'s|\s*is)\s*all)|no\s*more\s*questions?)\b/i;
 
+function runDomActionV4(cmd: { action?: string; stage?: string; demoIndex?: number; promiseMinutes?: number; targetLabel?: string }): string {
+  const norm = (s: string | null | undefined) => (s || "").toLowerCase().replace(/[^a-z0-9#]+/g, " ").trim();
+  const selector = "button, [role=button], label, a[href], summary, [data-testid], input[type=button], input[type=submit]";
+  const getVisible = (): HTMLElement[] => {
+    const raw = Array.from(document.querySelectorAll(selector)) as HTMLElement[];
+    return raw.filter((el) => {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+      const r = el.getBoundingClientRect();
+      const disabled = Boolean((el as HTMLButtonElement).disabled) || el.getAttribute("aria-disabled") === "true";
+      return r.width > 2 && r.height > 2 && !disabled;
+    });
+  };
+  const describe = (limit = 8): string => {
+    const labels = getVisible()
+      .map((el) => (el.getAttribute("aria-label") || el.getAttribute("title") || el.innerText || el.textContent || "").replace(/\s+/g, " ").trim())
+      .filter((t) => t.length > 0 && !/talk to agent|mute|end call|wake word|tap to speak|^send$/i.test(t));
+    return Array.from(new Set(labels)).slice(0, limit).join(", ");
+  };
+  const clickBest = (keywords: string[], exactIdx?: number) => {
+    const candidates = getVisible();
+    let best: { el: HTMLElement; score: number } | null = null;
+    for (const el of candidates) {
+      const text = norm(el.innerText || el.textContent);
+      const aria = norm(el.getAttribute("aria-label"));
+      const title = norm(el.getAttribute("title"));
+      const tid = norm(el.getAttribute("data-testid"));
+      const combined = `${text} ${aria} ${title} ${tid}`.trim();
+      if (!combined) continue;
+      if (/talk to agent|mute|end call|wake word|tap to speak|^send$/i.test(text) && !keywords.some((k) => text.includes(k))) continue;
+      let score = 0;
+      for (const kw of keywords) {
+        if (combined === kw) score += 12;
+        else if (combined.includes(kw)) score += kw.includes(" ") ? 7 : 3;
+      }
+      if (exactIdx !== undefined) {
+        const rx = new RegExp(`(?:^|\\s)#?${exactIdx}(?:\\s|$)`);
+        if (rx.test(combined) || combined.includes(`demo ${exactIdx}`) || combined.includes(`prescription ${exactIdx}`)) score += 10;
+        else if (/[123]/.test(combined)) score -= 5;
+      }
+      if (el.tagName === "BUTTON" || el.getAttribute("role") === "button") score += 2;
+      if (score > 0 && (!best || score > best.score)) best = { el, score };
+    }
+    if (!best) return { ok: false, label: "" };
+    best.el.scrollIntoView({ block: "nearest", behavior: "auto" });
+    best.el.click();
+    return { ok: true, label: (best.el.getAttribute("aria-label") || best.el.getAttribute("title") || best.el.textContent || "control").replace(/\s+/g, " ").trim() };
+  };
+  const setNativeValue = (el: HTMLInputElement | HTMLSelectElement, val: string) => {
+    const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    const desc = Object.getOwnPropertyDescriptor(proto, "value");
+    if (desc && desc.set) desc.set.call(el, val);
+    else el.value = val;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const setPromiseMinutes = (mins?: number) => {
+    if (!mins) return false;
+    const fields = Array.from(document.querySelectorAll("input, select")) as (HTMLInputElement | HTMLSelectElement)[];
+    const target = fields.find((el) => /promise|due|eta|time|min/i.test(`${el.name || ""} ${el.id || ""} ${el.getAttribute("placeholder") || ""} ${el.getAttribute("aria-label") || ""}`));
+    if (!target) return false;
+    if (target instanceof HTMLSelectElement) {
+      const opt = Array.from(target.options).find((o) => new RegExp(`\\b${mins}\\b`).test(`${o.value} ${o.text}`));
+      if (!opt) return false;
+      setNativeValue(target, opt.value);
+    } else {
+      setNativeValue(target, String(mins));
+    }
+    return true;
+  };
+
+  const action = cmd.action || "";
+  if (action === "open_stage") {
+    const stage = (cmd.stage || "").toLowerCase();
+    const map: Record<string, string[]> = {
+      intake: ["intake"], data_entry: ["data entry", "entry"], filling: ["filling", "fill"],
+      pickup: ["pickup", "pick up"], audit: ["audit"], home: ["dashboard", "home", "queue"]
+    };
+    const hit = clickBest(map[stage] || [stage]);
+    return hit.ok ? `Opened ${hit.label}.` : `Could not find ${stage.replace("_", " ")}. Visible: ${describe() || "none"}.`;
+  }
+  if (action === "upload_rx") {
+    const hit = clickBest(["upload rx", "upload prescription", "upload", "scan rx", "scan", "choose file", "browse"]);
+    const input = document.querySelector("input[type=file]") as HTMLInputElement | null;
+    if (hit.ok) return `Clicked "${hit.label}". Select your prescription file.`;
+    if (input) { input.click(); return "Opened file picker. Select your prescription file."; }
+    return `Upload Rx not found. Visible: ${describe() || "none"}.`;
+  }
+  if (action === "demo_rx") {
+    const idx = cmd.demoIndex || 1;
+    let hit = clickBest(["load demo prescription", "demo prescription", "demo", "sample", "rx", "prescription", "load"], idx);
+    if (!hit.ok) hit = clickBest(["demo", "sample", "load"]);
+    return hit.ok ? `Clicked "${hit.label}".` : `Demo prescription ${idx} not found. Visible: ${describe() || "none"}.`;
+  }
+  if (action === "auto_intake") {
+    const hit = clickBest(["auto intake", "extract intake", "populate intake", "run intake"]);
+    const timed = setPromiseMinutes(cmd.promiseMinutes);
+    return hit.ok ? `Clicked "${hit.label}"${timed ? ` (promise time: ${cmd.promiseMinutes}m)` : ""}.` : `Auto Intake not found. Visible: ${describe() || "none"}.`;
+  }
+  if (action === "set_promise_time") {
+    const mins = cmd.promiseMinutes || 30;
+    return setPromiseMinutes(mins) ? `Set promise time to ${mins} minutes.` : "Promise-time field not visible on this screen.";
+  }
+  if (action === "send_to_data_entry") {
+    const hit = clickBest(["send to data entry", "move to data entry", "submit intake", "complete intake", "data entry"]);
+    return hit.ok ? `Clicked "${hit.label}".` : `Send to Data Entry not found. Visible: ${describe() || "none"}.`;
+  }
+  if (action === "auto_data_entry") {
+    const hit = clickBest(["auto data entry", "auto fill", "populate entry"]);
+    return hit.ok ? `Clicked "${hit.label}".` : `Auto Data Entry not found. Visible: ${describe() || "none"}.`;
+  }
+  if (action === "submit_to_verification") {
+    const hit = clickBest(["submit to data verification", "submit to verification", "send to verification"]);
+    return hit.ok ? `Clicked "${hit.label}".` : `Submit to Verification not found. Visible: ${describe() || "none"}.`;
+  }
+  if (action === "confirm_fill") {
+    const hit = clickBest(["confirm fill", "complete fill", "finish fill"]);
+    return hit.ok ? `Clicked "${hit.label}".` : `Confirm Fill not found. Visible: ${describe() || "none"}.`;
+  }
+  if (action === "complete_pickup") {
+    const hit = clickBest(["picked up", "complete pickup", "confirm pickup", "release rx"]);
+    return hit.ok ? `Clicked "${hit.label}".` : `Complete Pickup not found. Visible: ${describe() || "none"}.`;
+  }
+  if (action === "click_target") {
+    const label = norm(cmd.targetLabel || "");
+    const hit = label ? clickBest(label.split(/\s+/).filter(Boolean)) : { ok: false, label: "" };
+    return hit.ok ? `Clicked "${hit.label}".` : `Could not find "${cmd.targetLabel || "button"}". Visible: ${describe() || "none"}.`;
+  }
+  return "No matching control found on the current screen.";
+}
+
+
 const RPH_BLOCKED_ACTION_REGEX = /\b(?:verify|verification|data\s*verification|clinical\s*verification|product\s*check|counsel|counselling|counseling|approve|sign\s*off)\b/i;
 
 type SingleStepActionResultV3 = {
@@ -310,22 +442,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           speakRef.current(stepCmd.reply, false);
           return;
         }
-        const replyText = await new Promise<string>((resolve) => {
-          const timer = window.setTimeout(() => {
-            window.removeEventListener("smartrx:agent-action-result", onResult);
-            resolve("No matching control responded on the current screen.");
-          }, 1200);
-          const onResult = (ev: Event) => {
-            const d = ((ev as CustomEvent<{ ok?: boolean; detail?: string }>).detail) || {};
-            window.clearTimeout(timer);
-            window.removeEventListener("smartrx:agent-action-result", onResult);
-            resolve(d.detail || (d.ok ? "Done." : "Could not find that button on this screen."));
-          };
-          window.addEventListener("smartrx:agent-action-result", onResult, { once: true });
-          window.dispatchEvent(new CustomEvent("smartrx:agent-action", {
-            detail: { action: stepCmd.action, stage: stepCmd.stage, demoIndex: stepCmd.demoIndex, promiseMinutes: stepCmd.promiseMinutes, targetLabel: stepCmd.targetLabel }
-          }));
-        });
+        const replyText = runDomActionV4(stepCmd);
         appendTurn({ id: `ui-${Date.now()}-${seq}`, speaker: "SmartRx Agent", text: replyText });
         speakRef.current(replyText, false);
         return;
