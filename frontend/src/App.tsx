@@ -590,19 +590,6 @@ const AppInner: React.FC = () => {
       ...(cleanStr(gt.healthCard) ? { healthCard: cleanStr(gt.healthCard) } : {}),
       ...(cleanStr(gt.phone) ? { phone: cleanStr(gt.phone) } : {}),
       ...(cleanStr(gt.address) ? { address: cleanStr(gt.address) } : {}),
-      ...(cleanStr(gt.prescriberName) ? { prescriberName: cleanStr(gt.prescriberName) } : {}),
-      ...(cleanStr(gt.licenseNumber) ? { licenseNumber: cleanStr(gt.licenseNumber) } : {}),
-      ...(cleanStr(gt.prescriberAddress) ? { prescriberAddress: cleanStr(gt.prescriberAddress) } : {}),
-      ...(cleanStr(gt.prescriberPhone) ? { prescriberPhone: cleanStr(gt.prescriberPhone) } : {}),
-      ...(cleanStr(gt.prescriberFax) ? { prescriberFax: cleanStr(gt.prescriberFax) } : {}),
-      ...(cleanStr(gt.drugName) ? { drugName: cleanStr(gt.drugName) } : {}),
-      ...(cleanStr(gt.din) ? { din: cleanStr(gt.din) } : {}),
-      ...(cleanStr(gt.sigShort) ? { sigShort: cleanStr(gt.sigShort) } : {}),
-      ...(seededMath.prescribedQty !== null ? { prescribedQty: seededMath.prescribedQty } : {}),
-      ...(seededMath.refills !== null ? { refills: seededMath.refills } : {}),
-      ...(seededMath.dispenseQty !== null ? { dispenseQty: seededMath.dispenseQty } : {}),
-      ...(seededMath.totalQty !== null ? { totalQty: seededMath.totalQty } : {}),
-      ...(seededMath.daysSupply !== null ? { daysSupply: seededMath.daysSupply } : {}),
     };
 
     setRxList((prev) =>
@@ -625,8 +612,8 @@ const AppInner: React.FC = () => {
           if (item.id !== rxId) return item;
           const curItem = extractRecordFields(item);
           const gtItem = extractRecordFields({ ...item, fields: item.groundTruth } as RxRecord);
-          const merged: Record<string, unknown> = {
-            ...curItem,
+          const fullExtracted: Record<string, unknown> = {
+            ...gtItem,
             ...(cleanStr(data.patientName) ? { patientName: cleanStr(data.patientName) } : {}),
             ...(cleanStr(data.dob) ? { dob: cleanStr(data.dob) } : {}),
             ...(cleanStr(data.healthCard) ? { healthCard: cleanStr(data.healthCard) } : {}),
@@ -647,10 +634,18 @@ const AppInner: React.FC = () => {
             ...(math.daysSupply !== null ? { daysSupply: math.daysSupply } : {}),
             ...(cleanStr(data.interval) ? { interval: cleanStr(data.interval) } : {}),
           };
+          const intakeOnly: Record<string, unknown> = {
+            ...curItem,
+            ...(cleanStr(data.patientName) ? { patientName: cleanStr(data.patientName) } : {}),
+            ...(cleanStr(data.dob) ? { dob: cleanStr(data.dob) } : {}),
+            ...(cleanStr(data.healthCard) ? { healthCard: cleanStr(data.healthCard) } : {}),
+            ...(cleanStr(data.phone) ? { phone: cleanStr(data.phone) } : {}),
+            ...(cleanStr(data.address) ? { address: cleanStr(data.address) } : {}),
+          };
           return {
             ...item,
-            groundTruth: { ...gtItem, ...merged } as unknown as RxFields,
-            fields: merged as unknown as RxFields,
+            groundTruth: fullExtracted as unknown as RxFields,
+            fields: intakeOnly as unknown as RxFields,
           };
         })
       );
