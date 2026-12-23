@@ -25,11 +25,8 @@
     const base64Data = imageDataUrl.slice(commaIdx + 1);
     const mimeType = (header.match(/data:([^;]+);base64/i) || [])[1] || "image/png";
 
-    const prompt = [
-      "Read ONLY what is explicitly visible in this prescription image. Never guess or invent missing values.",
-      "Recognize Ontario/Canadian labels (OHIP, HCN, SCN, Health Card #) and distinguish patient vs prescriber address.",
-      "Return JSON only with keys: patientName, dob, healthCard, phone, address, prescriberName, licenseNumber, prescriberAddress, prescriberPhone, prescriberFax, drugName, din, sigShort, prescribedQty, refills, dispenseQty, totalQty, daysSupply, interval, serviceDate, writtenDate, expiryDate."
-    ].join("\n");
+    const prompt =
+      "Extract ONLY visible text from this Canadian/Ontario Rx image as compact JSON. Use null if missing. Distinguish patient vs prescriber address. Keys: patientName,dob,healthCard,phone,address,prescriberName,licenseNumber,prescriberAddress,prescriberPhone,prescriberFax,drugName,din,sigShort,prescribedQty,refills,dispenseQty,totalQty,daysSupply,interval,serviceDate,writtenDate,expiryDate.";
 
     const models = ["gemini-3.6-flash", "gemini-3.8-flash"];
     let gRes: Response | null = null;
@@ -48,6 +45,7 @@
           contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: base64Data } }] }],
           generationConfig: {
             temperature: 0,
+            maxOutputTokens: 450,
             responseMimeType: "application/json",
             thinkingConfig: { thinkingBudget: 0 },
           },

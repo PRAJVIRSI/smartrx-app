@@ -160,7 +160,9 @@ function reconcilePrescriptionMath(raw: ExtractedRxVision) {
   return { prescribedQty, refills, dispenseQty, totalQty, daysSupply: toNum(raw.daysSupply) };
 }
 
-async function compressImageDataUrl(dataUrl: string, maxWidth = 1280, quality = 0.8): Promise<string> {
+const visionCache = new Map<string, Promise<{ data: ExtractedRxVision | null; reason?: string }>>();
+
+async function compressImageDataUrl(dataUrl: string, maxWidth = 1024, quality = 0.72): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
@@ -184,20 +186,30 @@ async function extractPrescriptionWithVision(
   if (!imageDataUrl || !imageDataUrl.startsWith("data:image/")) {
     return { data: null, reason: "No valid image data URL." };
   }
-  const compressed = await compressImageDataUrl(imageDataUrl, 1280, 0.8);
-  const res = await fetch("/api/vision-rx", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ imageDataUrl: compressed }),
-  });
-  const payload = (await res.json().catch(() => ({}))) as {
-    data?: ExtractedRxVision;
-    error?: string;
-  };
-  if (!res.ok || !payload?.data) {
-    return { data: null, reason: payload?.error || "Vision API HTTP " + res.status };
-  }
-  return { data: payload.data };
+  const cacheKey = imageDataUrl.length + ":" + imageDataUrl.slice(0, 128) + ":" + imageDataUrl.slice(-128);
+  const existing = visionCache.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const compressed = await compressImageDataUrl(imageDataUrl, 1024, 0.72);
+    const res = await fetch("/api/vision-rx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ imageDataUrl: compressed }),
+    });
+    const payload = (await res.json().catch(() => ({}))) as {
+      data?: ExtractedRxVision;
+      error?: string;
+    };
+    if (!res.ok || !payload?.data) {
+      visionCache.delete(cacheKey);
+      return { data: null, reason: payload?.error || "Vision API HTTP " + res.status };
+    }
+    return { data: payload.data };
+  })();
+
+  visionCache.set(cacheKey, task);
+  return task;
 }
 
 function getRecordTx(rx: RxRecord): string {
