@@ -1598,7 +1598,6 @@ const AppInner: React.FC = () => {
                                   { keys: ['prescriberPhone'], label: 'Prescriber Phone', actual: String(curFields.prescriberPhone || '') },
                                   { keys: ['prescriberFax'], label: 'Prescriber Fax', actual: String(curFields.prescriberFax || '') },
                                   { keys: ['drugName'], label: 'Medication Name', actual: String(curFields.drugName || '') },
-                                  { keys: ['din'], label: 'DIN', actual: String(curFields.din || '') },
                                   { keys: ['sigShort'], label: 'SIG Shorthand', actual: String(curFields.sigShort || '') },
                                   { keys: ['prescribedQty'], label: 'Prescribed Qty', actual: String(curFields.prescribedQty ?? ''), numeric: true },
                                   { keys: ['refills'], label: 'Refills', actual: String(curFields.refills ?? ''), numeric: true },
