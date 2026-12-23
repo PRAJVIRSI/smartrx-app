@@ -1157,7 +1157,97 @@ const AppInner: React.FC = () => {
                                   : line;
                                 return { ...p, [current.id]: { status: 'Accepted', notes: next } };
                               });
-                            return (
+                            
+  useEffect(() => {
+    const normalize = (s: string | null | undefined) => (s || "").replace(/\s+/g, " ").trim();
+    const clickByPatterns = (patterns: RegExp[]) => {
+      const els = Array.from(document.querySelectorAll("button, [role=button], label")) as HTMLElement[];
+      const visible = els.filter((el) => {
+        const r = el.getBoundingClientRect();
+        const disabled = (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true";
+        return r.width > 0 && r.height > 0 && !disabled;
+      });
+      for (const rx of patterns) {
+        const hit = visible.find((el) => rx.test(normalize(el.textContent)) || rx.test(normalize(el.getAttribute("aria-label"))));
+        if (hit) {
+          hit.scrollIntoView({ block: "nearest", behavior: "auto" });
+          hit.click();
+          return { ok: true, label: normalize(hit.textContent) || normalize(hit.getAttribute("aria-label")) || "control" };
+        }
+      }
+      return { ok: false, label: "" };
+    };
+
+    const setPromiseMinutes = (mins?: number) => {
+      if (!mins) return false;
+      const fields = Array.from(document.querySelectorAll("input, select")) as (HTMLInputElement | HTMLSelectElement)[];
+      const target = fields.find((el) => /promise|due|eta|time|min/i.test(`${el.name || ""} ${el.id || ""} ${el.getAttribute("placeholder") || ""} ${el.getAttribute("aria-label") || ""}`));
+      if (!target) return false;
+      if (target instanceof HTMLSelectElement) {
+        const opt = Array.from(target.options).find((o) => new RegExp(`\\b${mins}\\b`).test(`${o.value} ${o.text}`));
+        if (!opt) return false;
+        target.value = opt.value;
+      } else {
+        target.value = String(mins);
+      }
+      target.dispatchEvent(new Event("input", { bubbles: true }));
+      target.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    };
+
+    const onAction = (ev: Event) => {
+      const d = ((ev as CustomEvent<{ action?: string; demoIndex?: number; promiseMinutes?: number }>).detail) || {};
+      const action = d.action || "";
+      let res = { ok: false, detail: "No matching control on this screen." };
+
+      if (action === "upload_rx") {
+        const btn = clickByPatterns([/upload\s*rx/i, /upload\s*prescription/i, /choose\s*file/i, /browse/i]);
+        const input = document.querySelector("input[type=file]") as HTMLInputElement | null;
+        if (btn.ok) res = { ok: true, detail: `Clicked "${btn.label}". Choose your prescription file.` };
+        else if (input) { input.click(); res = { ok: true, detail: "Opened file picker. Choose your prescription file." }; }
+        else res = { ok: false, detail: "Upload Rx button not visible here. Open Intake first." };
+      } else if (action === "demo_rx") {
+        const idx = d.demoIndex || 1;
+        const pats = [
+          new RegExp(`demo\\s*(?:rx|prescription)?\\s*#?\\s*${idx}\\b`, "i"),
+          new RegExp(`(?:rx|prescription)\\s*${idx}\\b`, "i"),
+          new RegExp(`load\\s*demo.*${idx}`, "i")
+        ];
+        if (idx === 1) pats.push(/load\s*demo/i);
+        const btn = clickByPatterns(pats);
+        res = btn.ok ? { ok: true, detail: `Clicked "${btn.label}".` } : { ok: false, detail: `Demo prescription ${idx} not visible on this screen.` };
+      } else if (action === "auto_intake") {
+        const btn = clickByPatterns([/auto\s*intake/i, /extract\s*intake/i, /populate\s*intake/i]);
+        const timed = setPromiseMinutes(d.promiseMinutes);
+        res = btn.ok ? { ok: true, detail: `Clicked "${btn.label}"${timed ? ` (promise time: ${d.promiseMinutes}m)` : ""}.` } : { ok: false, detail: "Auto Intake button not visible here." };
+      } else if (action === "set_promise_time") {
+        const mins = d.promiseMinutes || 30;
+        res = setPromiseMinutes(mins) ? { ok: true, detail: `Set promise time to ${mins} minutes.` } : { ok: false, detail: "Promise time field not visible here." };
+      } else if (action === "send_to_data_entry") {
+        const btn = clickByPatterns([/send\s*to\s*data\s*entry/i, /move\s*to\s*data\s*entry/i, /submit\s*intake/i, /complete\s*intake/i]);
+        res = btn.ok ? { ok: true, detail: `Clicked "${btn.label}".` } : { ok: false, detail: "Send to Data Entry button not visible here." };
+      } else if (action === "auto_data_entry") {
+        const btn = clickByPatterns([/auto\s*data\s*entry/i, /auto\s*fill/i, /populate\s*entry/i]);
+        res = btn.ok ? { ok: true, detail: `Clicked "${btn.label}".` } : { ok: false, detail: "Auto Data Entry button not visible here." };
+      } else if (action === "submit_to_verification") {
+        const btn = clickByPatterns([/submit\s*(?:to|for)\s*verification/i, /send\s*to\s*(?:data\s*)?verification/i, /complete\s*data\s*entry/i]);
+        res = btn.ok ? { ok: true, detail: `Clicked "${btn.label}".` } : { ok: false, detail: "Submit to Verification button not visible here." };
+      } else if (action === "confirm_fill") {
+        const btn = clickByPatterns([/confirm\s*fill/i, /complete\s*fill/i, /finish\s*fill/i]);
+        res = btn.ok ? { ok: true, detail: `Clicked "${btn.label}".` } : { ok: false, detail: "Confirm Fill button not visible here." };
+      } else if (action === "complete_pickup") {
+        const btn = clickByPatterns([/complete\s*pickup/i, /confirm\s*pickup/i, /release\s*rx/i, /finish\s*pickup/i]);
+        res = btn.ok ? { ok: true, detail: `Clicked "${btn.label}".` } : { ok: false, detail: "Complete Pickup button not visible here." };
+      }
+
+      window.dispatchEvent(new CustomEvent("smartrx:agent-action-result", { detail: Object.assign({ action }, res) }));
+    };
+
+    window.addEventListener("smartrx:agent-action", onAction);
+    return () => window.removeEventListener("smartrx:agent-action", onAction);
+  }, []);
+
+  return (
                               <>
                                 <div className="space-y-2.5 rounded-xl border border-[#cfd9d4] bg-white p-4 text-xs">
                                   <div className="flex items-start justify-between gap-2 border-b border-[#e3eae6] pb-2">
