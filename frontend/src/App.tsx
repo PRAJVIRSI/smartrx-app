@@ -308,6 +308,7 @@ const AppInner: React.FC = () => {
   const [dpdStatusById, setDpdStatusById] = useState<Record<string, string>>({});
   const [declineNote, setDeclineNote] = useState<string>('');
   const [clinicalAlertsByRx, setClinicalAlertsByRx] = useState<Record<string, ReturnType<typeof evaluateTherapeuticAppropriateness>>>({});
+  const [clinicalResolutionByRx, setClinicalResolutionByRx] = useState<Record<string, string>>({});
   const [verificationByRx, setVerificationByRx] = useState<
     Record<string, ReturnType<typeof verifyFieldsAgainstImage>>
   >({});
@@ -1878,6 +1879,33 @@ const AppInner: React.FC = () => {
                                     <strong>{a.title}:</strong> {a.detail}
                                   </div>
                                 ))
+                              )}
+                              {cfg.stage === 'Clinical Verification' && (clinicalAlertsByRx[current.id]?.length ?? 0) > 0 && (
+                                <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                                  <div className="font-semibold mb-1">Pharmacist Clinical Resolution / Override Note</div>
+                                  <select
+                                    className="mb-2 w-full rounded border border-amber-300 bg-white px-2 py-1 text-xs"
+                                    value={clinicalResolutionByRx[current.id] || ''}
+                                    onChange={(e) =>
+                                      setClinicalResolutionByRx((prev) => ({ ...prev, [current.id]: e.target.value }))
+                                    }
+                                  >
+                                    <option value="">Select resolution...</option>
+                                    <option value="Prescriber consulted — therapy confirmed appropriate">Prescriber consulted — therapy confirmed appropriate</option>
+                                    <option value="Patient counseled — monitoring plan in place">Patient counseled — monitoring plan in place</option>
+                                    <option value="Dose/interval adjusted with prescriber approval">Dose/interval adjusted with prescriber approval</option>
+                                    <option value="Held for clarification / refill authorization">Held for clarification / refill authorization</option>
+                                  </select>
+                                  <input
+                                    type="text"
+                                    placeholder="Optional pharmacist note (e.g., MD initials, eGFR, rationale)..."
+                                    className="w-full rounded border border-amber-300 bg-white px-2 py-1 text-xs"
+                                    value={clinicalResolutionByRx[current.id] || ''}
+                                    onChange={(e) =>
+                                      setClinicalResolutionByRx((prev) => ({ ...prev, [current.id]: e.target.value }))
+                                    }
+                                  />
+                                </div>
                               )}
                             </div>
                           )}
