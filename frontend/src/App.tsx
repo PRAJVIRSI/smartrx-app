@@ -1248,39 +1248,48 @@ const AppInner: React.FC = () => {
   }, []);
 
   
-  // smartrx:agent-action-v2 — single-step screen-aware DOM action executor (no auto-chaining)
+  // smartrx:agent-action-v3 — resilient single-step DOM executor (no auto-chaining)
   useEffect(() => {
     let busy = false;
     const norm = (s: string | null | undefined) => (s || "").toLowerCase().replace(/[^a-z0-9#]+/g, " ").trim();
 
     const getVisibleTargets = (): HTMLElement[] => {
-      const raw = Array.from(document.querySelectorAll("button, [role=button], label, a[href], [data-testid]")) as HTMLElement[];
+      const selector = "button, [role=button], label, a[href], summary, [data-testid], input[type=button], input[type=submit]";
+      const raw = Array.from(document.querySelectorAll(selector)) as HTMLElement[];
       return raw.filter((el) => {
         const style = window.getComputedStyle(el);
         if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
         const r = el.getBoundingClientRect();
         const disabled = Boolean((el as HTMLButtonElement).disabled) || el.getAttribute("aria-disabled") === "true";
-        return r.width > 4 && r.height > 4 && !disabled;
+        return r.width > 2 && r.height > 2 && !disabled;
       });
+    };
+
+    const describeTargets = (limit = 6): string => {
+      const labels = getVisibleTargets()
+        .map((el) => (el.getAttribute("aria-label") || el.getAttribute("title") || el.innerText || el.textContent || "").replace(/\s+/g, " ").trim())
+        .filter((t) => t.length > 0 && !/talk to agent|mute|end call|wake word/i.test(t));
+      return Array.from(new Set(labels)).slice(0, limit).join(", ");
     };
 
     const scoreCandidate = (el: HTMLElement, keywords: string[], exactIdx?: number): number => {
       const text = norm(el.innerText || el.textContent);
       const aria = norm(el.getAttribute("aria-label"));
+      const title = norm(el.getAttribute("title"));
       const tid = norm(el.getAttribute("data-testid"));
-      const combined = `${text} ${aria} ${tid}`.trim();
+      const combined = `${text} ${aria} ${title} ${tid}`.trim();
       if (!combined) return -1;
       if (/talk to agent|mute|end call|wake word|send$/i.test(text) && !keywords.some((k) => text.includes(k))) return -1;
 
       let score = 0;
       for (const kw of keywords) {
-        if (combined === kw) score += 10;
-        else if (combined.includes(kw)) score += kw.includes(" ") ? 6 : 3;
+        if (combined === kw) score += 12;
+        else if (combined.includes(kw)) score += kw.includes(" ") ? 7 : 3;
       }
       if (exactIdx !== undefined) {
-        const hasIdx = new RegExp(`(?:^|\\s)#?${exactIdx}(?:\\s|$)`).test(combined) || combined.includes(`demo ${exactIdx}`);
-        if (hasIdx) score += 8;
-        else if (/[123]/.test(combined)) score -= 4;
+        const rx = new RegExp(`(?:^|\\s)#?${exactIdx}(?:\\s|$)`);
+        if (rx.test(combined) || combined.includes(`demo ${exactIdx}`) || combined.includes(`sample ${exactIdx}`)) score += 10;
+        else if (/[123]/.test(combined)) score -= 5;
       }
       if (el.tagName === "BUTTON" || el.getAttribute("role") === "button") score += 2;
       return score;
@@ -1296,7 +1305,7 @@ const AppInner: React.FC = () => {
       if (!best) return { ok: false, label: "" };
       best.el.scrollIntoView({ block: "nearest", behavior: "auto" });
       best.el.click();
-      const label = (best.el.getAttribute("aria-label") || best.el.textContent || "control").replace(/\s+/g, " ").trim();
+      const label = (best.el.getAttribute("aria-label") || best.el.getAttribute("title") || best.el.textContent || "control").replace(/\s+/g, " ").trim();
       return { ok: true, label };
     };
 
@@ -1327,7 +1336,7 @@ const AppInner: React.FC = () => {
     };
 
     const onAction = (ev: Event) => {
-      const d = ((ev as CustomEvent<{ action?: string; stage?: string; demoIndex?: number; promiseMinutes?: number }>).detail) || {};
+      const d = ((ev as CustomEvent<{ action?: string; stage?: string; demoIndex?: number; promiseMinutes?: number; targetLabel?: string }>).detail) || {};
       const action = d.action || "";
       if (busy) {
         window.dispatchEvent(new CustomEvent("smartrx:agent-action-result", { detail: { action, ok: false, detail: "Still finishing the previous screen action." } }));
@@ -1350,55 +1359,62 @@ const AppInner: React.FC = () => {
           const hit = clickBest(stageMap[stage] || [stage]);
           res = hit.ok
             ? { ok: true, detail: `Opened ${hit.label}.` }
-            : { ok: false, detail: `Could not find the ${stage.replace("_", " ")} tab on this screen.` };
+            : { ok: false, detail: `Could not find ${stage.replace("_", " ")} here. Visible controls: ${describeTargets() || "none"}.` };
         } else if (action === "upload_rx") {
-          const hit = clickBest(["upload rx", "upload prescription", "scan rx", "scan", "choose file", "browse", "upload"]);
+          const hit = clickBest(["upload rx", "upload prescription", "upload", "scan rx", "scan", "choose file", "browse", "attach", "import"]);
           const input = document.querySelector("input[type=file]") as HTMLInputElement | null;
-          if (hit.ok) res = { ok: true, detail: `Clicked "${hit.label}". Choose your prescription file.` };
-          else if (input) { input.click(); res = { ok: true, detail: "Opened file picker. Choose your prescription file." }; }
-          else res = { ok: false, detail: "Upload/Scan Rx control is not visible on this screen." };
+          if (hit.ok) res = { ok: true, detail: `Clicked "${hit.label}". Select your prescription file.` };
+          else if (input) { input.click(); res = { ok: true, detail: "Opened file picker. Select your prescription file." }; }
+          else res = { ok: false, detail: `Upload Rx not found. Visible controls: ${describeTargets() || "none"}.` };
         } else if (action === "demo_rx") {
           const idx = d.demoIndex || 1;
-          const hit = clickBest(["demo", "sample", "rx", "prescription", "load"], idx);
+          let hit = clickBest(["demo", "sample", "preset", "rx", "prescription", "load"], idx);
+          if (!hit.ok) hit = clickBest(["demo", "sample", "preset", "load"]);
           res = hit.ok
             ? { ok: true, detail: `Clicked "${hit.label}".` }
-            : { ok: false, detail: `Demo prescription ${idx} is not visible on this screen.` };
+            : { ok: false, detail: `Demo prescription ${idx} not found. Visible controls: ${describeTargets() || "none"}.` };
         } else if (action === "auto_intake") {
-          const hit = clickBest(["auto intake", "extract intake", "populate intake", "intake"]);
+          const hit = clickBest(["auto intake", "extract intake", "populate intake", "run intake", "intake"]);
           const timed = setPromiseMinutes(d.promiseMinutes);
           res = hit.ok
             ? { ok: true, detail: `Clicked "${hit.label}"${timed ? ` (promise time: ${d.promiseMinutes}m)` : ""}.` }
-            : { ok: false, detail: "Auto Intake button is not visible on this screen." };
+            : { ok: false, detail: `Auto Intake not found. Visible controls: ${describeTargets() || "none"}.` };
         } else if (action === "set_promise_time") {
           const mins = d.promiseMinutes || 30;
           res = setPromiseMinutes(mins)
             ? { ok: true, detail: `Set promise time to ${mins} minutes.` }
-            : { ok: false, detail: "Promise-time field is not visible on this screen." };
+            : { ok: false, detail: "Promise-time field not visible on this screen." };
         } else if (action === "send_to_data_entry") {
-          const hit = clickBest(["send to data entry", "move to data entry", "submit intake", "complete intake", "data entry"]);
+          const hit = clickBest(["send to data entry", "move to data entry", "submit intake", "complete intake", "next", "data entry"]);
           res = hit.ok
             ? { ok: true, detail: `Clicked "${hit.label}".` }
-            : { ok: false, detail: "Send to Data Entry button is not visible on this screen." };
+            : { ok: false, detail: `Send to Data Entry not found. Visible controls: ${describeTargets() || "none"}.` };
         } else if (action === "auto_data_entry") {
-          const hit = clickBest(["auto data entry", "auto fill", "populate entry", "data entry"]);
+          const hit = clickBest(["auto data entry", "auto fill", "populate entry", "extract", "data entry"]);
           res = hit.ok
             ? { ok: true, detail: `Clicked "${hit.label}".` }
-            : { ok: false, detail: "Auto Data Entry button is not visible on this screen." };
+            : { ok: false, detail: `Auto Data Entry not found. Visible controls: ${describeTargets() || "none"}.` };
         } else if (action === "submit_to_verification") {
           const hit = clickBest(["submit to verification", "send to verification", "submit verification", "complete data entry"]);
           res = hit.ok
             ? { ok: true, detail: `Clicked "${hit.label}".` }
-            : { ok: false, detail: "Submit to Verification button is not visible on this screen." };
+            : { ok: false, detail: `Submit to Verification not found. Visible controls: ${describeTargets() || "none"}.` };
         } else if (action === "confirm_fill") {
           const hit = clickBest(["confirm fill", "complete fill", "finish fill", "fill"]);
           res = hit.ok
             ? { ok: true, detail: `Clicked "${hit.label}".` }
-            : { ok: false, detail: "Confirm Fill button is not visible on this screen." };
+            : { ok: false, detail: `Confirm Fill not found. Visible controls: ${describeTargets() || "none"}.` };
         } else if (action === "complete_pickup") {
           const hit = clickBest(["complete pickup", "confirm pickup", "release rx", "pickup"]);
           res = hit.ok
             ? { ok: true, detail: `Clicked "${hit.label}".` }
-            : { ok: false, detail: "Complete Pickup button is not visible on this screen." };
+            : { ok: false, detail: `Complete Pickup not found. Visible controls: ${describeTargets() || "none"}.` };
+        } else if (action === "click_target") {
+          const label = norm(d.targetLabel || "");
+          const hit = label ? clickBest(label.split(/\s+/).filter(Boolean)) : { ok: false, label: "" };
+          res = hit.ok
+            ? { ok: true, detail: `Clicked "${hit.label}".` }
+            : { ok: false, detail: `Could not find "${d.targetLabel || "button"}". Visible controls: ${describeTargets() || "none"}.` };
         }
       } finally {
         window.setTimeout(() => { busy = false; }, 250);

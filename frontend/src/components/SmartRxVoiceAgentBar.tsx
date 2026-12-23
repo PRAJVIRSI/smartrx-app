@@ -66,19 +66,27 @@ const GOODBYE_REGEX =
 
 const RPH_BLOCKED_ACTION_REGEX = /\b(?:verify|verification|data\s*verification|clinical\s*verification|product\s*check|counsel|counselling|counseling|approve|sign\s*off)\b/i;
 
-type SingleStepActionResultV2 = {
+type SingleStepActionResultV3 = {
   handled: boolean;
   blocked?: boolean;
   action?: string;
   stage?: string;
   demoIndex?: number;
   promiseMinutes?: number;
+  targetLabel?: string;
   reply?: string;
 };
 
-function executeSingleStepUiActionV2(rawText: string): SingleStepActionResultV2 {
+function executeSingleStepUiActionV3(rawText: string): SingleStepActionResultV3 {
   const q = (rawText || "").trim().toLowerCase();
   if (!q) return { handled: false };
+
+  if (/\b(?:can you see|see my|screen share|computer screen|monitor)\b/i.test(q)) {
+    return {
+      handled: true,
+      reply: "I cannot see your OS screen share or desktop pixels, but I can read and click the active SmartRx controls on the current page."
+    };
+  }
 
   if (RPH_BLOCKED_ACTION_REGEX.test(q) && !/(?:submit|send|push)\s*(?:it\s*)?(?:to|for)\s*(?:data\s*)?verification/i.test(q)) {
     return {
@@ -98,11 +106,11 @@ function executeSingleStepUiActionV2(rawText: string): SingleStepActionResultV2 
   if (/\b(?:submit|send|push)\s*(?:it\s*)?(?:to|for)\s*(?:data\s*)?verification\b/i.test(q)) {
     return { handled: true, action: "submit_to_verification" };
   }
-  if (/\b(?:upload\s*rx|upload\s*prescription|scan\s*rx|scan\s*prescription|open\s*upload|click\s*upload|click\s*scan)\b/i.test(q)) {
+  if (/\b(?:upload\s*rx|upload\s*prescription|scan\s*rx|scan\s*prescription|open\s*upload|click\s*upload|click\s*scan|choose\s*file)\b/i.test(q)) {
     return { handled: true, action: "upload_rx" };
   }
-  const demoMatch = q.match(/\b(?:demo|sample|prescription|rx|load)\s*(?:prescription\s*|rx\s*)?(?:number\s*|#\s*)?(1|2|3|one|two|three)\b/i);
-  if (demoMatch || /\bload\s*demo\b/i.test(q)) {
+  const demoMatch = q.match(/\b(?:demo|sample|preset|prescription|rx|load)\s*(?:prescription\s*|rx\s*)?(?:number\s*|#\s*)?(1|2|3|one|two|three)\b/i);
+  if (demoMatch || /\b(?:load\s*demo|demo\s*rx|sample\s*rx)\b/i.test(q)) {
     const map: Record<string, number> = { "1": 1, one: 1, "2": 2, two: 2, "3": 3, three: 3 };
     const token = demoMatch && demoMatch[1] ? demoMatch[1].toLowerCase() : "1";
     return { handled: true, action: "demo_rx", demoIndex: map[token] || 1 };
@@ -127,8 +135,15 @@ function executeSingleStepUiActionV2(rawText: string): SingleStepActionResultV2 
   if (/\b(?:complete\s*pickup|confirm\s*pickup|push\s*pickup|finish\s*pickup|release\s*(?:rx|prescription))\b/i.test(q)) {
     return { handled: true, action: "complete_pickup" };
   }
+  const clickMatch = q.match(/\b(?:click|press|tap|submit)\s+(?:on\s+|the\s+)?(.+)$/i);
+  if (clickMatch && clickMatch[1]) {
+    return { handled: true, action: "click_target", targetLabel: clickMatch[1].trim() };
+  }
   return { handled: false };
 }
+
+
+
 
 
 
@@ -287,7 +302,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
 
 
       
-      const stepCmd = executeSingleStepUiActionV2(query);
+      const stepCmd = executeSingleStepUiActionV3(query);
       if (stepCmd.handled) {
         if (stepCmd.blocked && stepCmd.reply) {
           setEscalatedToRph(true);
@@ -308,7 +323,7 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
           };
           window.addEventListener("smartrx:agent-action-result", onResult, { once: true });
           window.dispatchEvent(new CustomEvent("smartrx:agent-action", {
-            detail: { action: stepCmd.action, stage: stepCmd.stage, demoIndex: stepCmd.demoIndex, promiseMinutes: stepCmd.promiseMinutes }
+            detail: { action: stepCmd.action, stage: stepCmd.stage, demoIndex: stepCmd.demoIndex, promiseMinutes: stepCmd.promiseMinutes, targetLabel: stepCmd.targetLabel }
           }));
         });
         appendTurn({ id: `ui-${Date.now()}-${seq}`, speaker: "SmartRx Agent", text: replyText });
