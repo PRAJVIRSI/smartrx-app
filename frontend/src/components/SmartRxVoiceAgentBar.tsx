@@ -59,7 +59,7 @@ const HARD_BLOCK_PATTERNS = [
 ];
 
 const WAKE_WORD_REGEX =
-  /\b(?:hey|hi|hello|okay|ok|yo|alright)\s+(?:smart\s*rx|smartrx|pharmacy(?:\s*ai|\s*assistant)?|agent|assistant|ai|rx)\b|\b(?:smart\s*rx|smartrx|pharmacy)\s+(?:wake\s*up|listen|here|please)\b/i;
+  /\b(?:hey|hi|hello)\s+(?:smart\s*rx|smartrx|pharmacy(?:\s*ai|\s*assistant)?|agent|assistant|ai|rx)\b|\b(?:smart\s*rx|smartrx|pharmacy)\s+(?:wake\s*up|listen|here|please)\b/i;
 
 const GOODBYE_REGEX =
   /\b(?:bye(?:\s*bye)?|okay\s*bye|ok\s*bye|good\s*bye|goodbye|see\s*(?:ya|you)(?:\s*(?:later|soon|around|bit))?|catch\s*you\s*later|talk\s*(?:to\s*you\s*)?later|ttyl|hang\s*up|end\s*(?:the\s*)?call|stop\s*(?:the\s*)?call|close\s*(?:the\s*)?call|disconnect|we(?:'re|\s*are)\s*(?:done|good|all\s*set)|that(?:'s|\s*is)\s*(?:all|it)|i(?:'m|\s*am)\s*(?:done|good|all\s*set)|thanks?\s*(?:bye|that(?:'s|\s*is)\s*all)|no\s*more\s*questions?)\b/i;
@@ -840,5 +840,6 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
     </section>
   );
 };
+
 
 
