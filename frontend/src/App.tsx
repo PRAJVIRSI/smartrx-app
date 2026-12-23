@@ -212,6 +212,29 @@ async function extractPrescriptionWithVision(
   return task;
 }
 
+async function extractPrescriptionWithVisionIndependent(
+  imageDataUrl: string
+): Promise<{ data: ExtractedRxVision | null; reason?: string; model?: string }> {
+  if (!imageDataUrl || !imageDataUrl.startsWith("data:image/")) {
+    return { data: null, reason: "No valid image data URL." };
+  }
+  const compressed = await compressImageDataUrl(imageDataUrl, 1024, 0.72);
+  const res = await fetch("/api/vision-rx", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ imageDataUrl: compressed, mode: "verify" }),
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    data?: ExtractedRxVision;
+    error?: string;
+    model?: string;
+  };
+  if (!res.ok || !payload?.data) {
+    return { data: null, reason: payload?.error || "Vision verify HTTP " + res.status };
+  }
+  return { data: payload.data, model: payload.model };
+}
+
 function getRecordTx(rx: RxRecord): string {
   const raw = (rx as unknown as Record<string, unknown>).txNumber;
   if (typeof raw === 'string' && raw.trim()) return raw.trim();
@@ -1521,64 +1544,174 @@ const AppInner: React.FC = () => {
                                     .replace(/\b(days?|day|mg|mcg|ml|tablets?|capsules?|tabs?|caps?)\b/g, '')
                                     .replace(/[^a-z0-9]+/g, ' ')
                                     .trim();
-                                const normNum = (v: unknown) => {
+                                const normNum = (v: unknown): number | null => {
                                   const m = String(v ?? '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
-                                  return m ? String(Number(m[0])) : '';
+                                  if (!m) return null;
+                                  const n = Number(m[0]);
+                                  return Number.isFinite(n) ? n : null;
                                 };
 
                                 const gtRaw = ((current.groundTruth || {}) as unknown) as Record<string, unknown>;
                                 const gtFields = (extractRecordFields({ ...current, fields: current.groundTruth } as RxRecord) as unknown) as Record<string, unknown>;
                                 const curFields = (extractRecordFields(current) as unknown) as Record<string, unknown>;
                                 const imgUrl = rxImagesById[current.id] || current.sourceImageUrl || '';
-                                const cacheKey = imgUrl
-                                  ? imgUrl.length + ':' + imgUrl.slice(0, 128) + ':' + imgUrl.slice(-128)
-                                  : '';
-                                const cachedPromise = cacheKey ? visionCache.get(cacheKey) : undefined;
-                                const cachedRes = cachedPromise ? await cachedPromise.catch(() => null) : null;
-                                const ocr = ((cachedRes?.data || {}) as unknown) as Record<string, unknown>;
 
-                                const pickExpected = (keys: string[]) => {
+                                notify('Running independent second-pass Vision audit + deterministic checks...', 'success');
+                                const indepRes: { data: ExtractedRxVision | null; reason?: string; model?: string } = imgUrl
+                                  ? await extractPrescriptionWithVisionIndependent(imgUrl).catch(() => ({
+                                      data: null,
+                                      reason: 'Network error during independent audit',
+                                    }))
+                                  : { data: null, reason: 'No source image available' };
+
+                                const freshOcr = ((indepRes?.data || {}) as unknown) as Record<string, unknown>;
+                                const hasFreshOcr = Boolean(indepRes?.data);
+
+                                const pickFreshExpected = (keys: string[]) => {
                                   for (const k of keys) {
-                                    const v = ocr[k] ?? gtRaw[k] ?? gtFields[k];
+                                    const v = hasFreshOcr ? (freshOcr[k] ?? gtRaw[k] ?? gtFields[k]) : (gtRaw[k] ?? gtFields[k]);
+                                    if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+                                  }
+                                  return '';
+                                };
+                                const pickIntakeSnapshot = (keys: string[]) => {
+                                  for (const k of keys) {
+                                    const v = gtRaw[k] ?? gtFields[k];
                                     if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
                                   }
                                   return '';
                                 };
 
-                                const checks: Array<{ label: string; actual: string; expected: string; numeric?: boolean }> = [
-                                  { label: 'Patient Name', actual: String(curFields.patientName || ''), expected: pickExpected(['patientName']) },
-                                  { label: 'DOB', actual: String(curFields.dob || ''), expected: pickExpected(['dob']) },
-                                  { label: 'Patient Address', actual: String(curFields.address || ''), expected: pickExpected(['address']) },
-                                  { label: 'Prescriber Name', actual: String(curFields.prescriberName || ''), expected: pickExpected(['prescriberName']) },
-                                  { label: 'License #', actual: String(curFields.licenseNumber || ''), expected: pickExpected(['licenseNumber']) },
-                                  { label: 'Prescriber Address', actual: String(curFields.prescriberAddress || ''), expected: pickExpected(['prescriberAddress']) },
-                                  { label: 'Prescriber Phone', actual: String(curFields.prescriberPhone || ''), expected: pickExpected(['prescriberPhone']) },
-                                  { label: 'Prescriber Fax', actual: String(curFields.prescriberFax || ''), expected: pickExpected(['prescriberFax']) },
-                                  { label: 'Medication Name', actual: String(curFields.drugName || ''), expected: pickExpected(['drugName']) },
-                                  { label: 'SIG Shorthand', actual: String(curFields.sigShort || ''), expected: pickExpected(['sigShort']) },
-                                  { label: 'Prescribed Qty', actual: String(curFields.prescribedQty ?? ''), expected: pickExpected(['prescribedQty']), numeric: true },
-                                  { label: 'Refills', actual: String(curFields.refills ?? ''), expected: pickExpected(['refills']), numeric: true },
-                                  { label: 'Tx / Dispense Qty', actual: String(curFields.dispenseQty ?? ''), expected: pickExpected(['dispenseQty']), numeric: true },
-                                  { label: 'Total Qty', actual: String(curFields.totalQty ?? '').trim() || String(prescribedQty + prescribedQty * refills), expected: pickExpected(['totalQty']), numeric: true },
-                                  { label: 'Days Supply', actual: String(curFields.daysSupply ?? ''), expected: pickExpected(['daysSupply']), numeric: true },
-                                  { label: 'Interval', actual: String(curFields.interval || ''), expected: pickExpected(['interval']) },
+                                const checks: Array<{
+                                  keys: string[];
+                                  label: string;
+                                  actual: string;
+                                  numeric?: boolean;
+                                }> = [
+                                  { keys: ['patientName'], label: 'Patient Name', actual: String(curFields.patientName || '') },
+                                  { keys: ['dob'], label: 'DOB', actual: String(curFields.dob || '') },
+                                  { keys: ['healthCard'], label: 'Health Card / HCN', actual: String(curFields.healthCard || '') },
+                                  { keys: ['address'], label: 'Patient Address', actual: String(curFields.address || '') },
+                                  { keys: ['prescriberName'], label: 'Prescriber Name', actual: String(curFields.prescriberName || '') },
+                                  { keys: ['licenseNumber'], label: 'License #', actual: String(curFields.licenseNumber || '') },
+                                  { keys: ['prescriberAddress'], label: 'Prescriber Address', actual: String(curFields.prescriberAddress || '') },
+                                  { keys: ['prescriberPhone'], label: 'Prescriber Phone', actual: String(curFields.prescriberPhone || '') },
+                                  { keys: ['prescriberFax'], label: 'Prescriber Fax', actual: String(curFields.prescriberFax || '') },
+                                  { keys: ['drugName'], label: 'Medication Name', actual: String(curFields.drugName || '') },
+                                  { keys: ['din'], label: 'DIN', actual: String(curFields.din || '') },
+                                  { keys: ['sigShort'], label: 'SIG Shorthand', actual: String(curFields.sigShort || '') },
+                                  { keys: ['prescribedQty'], label: 'Prescribed Qty', actual: String(curFields.prescribedQty ?? ''), numeric: true },
+                                  { keys: ['refills'], label: 'Refills', actual: String(curFields.refills ?? ''), numeric: true },
+                                  { keys: ['dispenseQty'], label: 'Tx / Dispense Qty', actual: String(curFields.dispenseQty ?? ''), numeric: true },
+                                  { keys: ['totalQty'], label: 'Total Qty', actual: String(curFields.totalQty ?? '').trim() || String(prescribedQty + prescribedQty * refills), numeric: true },
+                                  { keys: ['daysSupply'], label: 'Days Supply', actual: String(curFields.daysSupply ?? ''), numeric: true },
+                                  { keys: ['interval'], label: 'Interval', actual: String(curFields.interval || '') },
                                 ];
 
                                 const clinicAddr = String(f.prescriberAddress || '').trim().toLowerCase();
                                 const details: Array<{ label: string; entered: string; expected: string }> = [];
+
                                 for (const c of checks) {
-                                  if (!c.expected) continue;
-                                  if (c.label.toLowerCase().includes('address') && clinicAddr && c.expected.trim().toLowerCase() === clinicAddr) {
+                                  const expected = pickFreshExpected(c.keys);
+                                  if (!expected) continue;
+                                  if (c.label.toLowerCase().includes('address') && clinicAddr && expected.trim().toLowerCase() === clinicAddr) {
                                     continue;
                                   }
-                                  const ok = c.numeric ? normNum(c.actual) === normNum(c.expected) : normText(c.actual) === normText(c.expected);
-                                  if (!ok) {
+                                  const actualNum = normNum(c.actual);
+                                  const expectedNum = normNum(expected);
+                                  const matchesAudit = c.numeric
+                                    ? actualNum !== null && expectedNum !== null && actualNum === expectedNum
+                                    : normText(c.actual) === normText(expected);
+
+                                  if (!matchesAudit) {
+                                    const intakeSnap = pickIntakeSnapshot(c.keys);
+                                    const differsFromIntake = Boolean(
+                                      intakeSnap &&
+                                        (c.numeric
+                                          ? normNum(c.actual) !== normNum(intakeSnap)
+                                          : normText(c.actual) !== normText(intakeSnap))
+                                    );
+                                    const tag = hasFreshOcr
+                                      ? differsFromIntake
+                                        ? '[MANUAL_EDIT_VS_INTAKE]'
+                                        : '[WRONG_IMAGE_OR_OCR_MISMATCH]'
+                                      : '[INTAKE_DIFF_ONLY]';
                                     details.push({
-                                      label: c.label,
+                                      label: `${c.label} ${tag}`,
                                       entered: c.actual || '(blank)',
-                                      expected: c.expected,
+                                      expected,
                                     });
                                   }
+                                }
+
+                                // Deterministic math, cap, date & Ontario format checks (advisory flags)
+                                const pQtyNum = normNum(curFields.prescribedQty);
+                                const dQtyNum = normNum(curFields.dispenseQty);
+                                const refNum = normNum(curFields.refills) ?? 0;
+                                const daysNum = normNum(curFields.daysSupply);
+                                const totActualNum = normNum(String(curFields.totalQty ?? '').trim() || String(prescribedQty + prescribedQty * refills));
+
+                                if (pQtyNum !== null && dQtyNum !== null && dQtyNum > pQtyNum) {
+                                  details.push({
+                                    label: 'Tx Qty vs Prescribed Qty [RULE_VIOLATION]',
+                                    entered: String(dQtyNum),
+                                    expected: `<= ${pQtyNum}`,
+                                  });
+                                }
+                                if (pQtyNum !== null && totActualNum !== null) {
+                                  const expectedTotal = pQtyNum * (1 + refNum);
+                                  if (Math.abs(totActualNum - expectedTotal) > 0.01) {
+                                    details.push({
+                                      label: 'Total Qty Math [RULE_VIOLATION]',
+                                      entered: String(totActualNum),
+                                      expected: String(expectedTotal),
+                                    });
+                                  }
+                                }
+                                if (daysNum !== null && (daysNum <= 0 || daysNum > 100)) {
+                                  details.push({
+                                    label: 'Days Supply Cap [RULE_VIOLATION]',
+                                    entered: String(daysNum),
+                                    expected: '1-100 days',
+                                  });
+                                }
+
+                                const svcStr = String(curFields.serviceDate || '').trim();
+                                const wrtStr = String(curFields.writtenDate || '').trim();
+                                const expStr = String(curFields.expiryDate || '').trim();
+                                const svcMs = svcStr ? Date.parse(svcStr) : NaN;
+                                const wrtMs = wrtStr ? Date.parse(wrtStr) : NaN;
+                                const expMs = expStr ? Date.parse(expStr) : NaN;
+                                if (!Number.isNaN(wrtMs) && !Number.isNaN(svcMs) && wrtMs > svcMs) {
+                                  details.push({
+                                    label: 'Written vs Service Date [RULE_VIOLATION]',
+                                    entered: wrtStr,
+                                    expected: `<= ${svcStr}`,
+                                  });
+                                }
+                                if (!Number.isNaN(svcMs) && !Number.isNaN(expMs) && expMs < svcMs) {
+                                  details.push({
+                                    label: 'Expiry Date [RULE_VIOLATION]',
+                                    entered: expStr,
+                                    expected: `>= ${svcStr}`,
+                                  });
+                                }
+
+                                const hcnVal = String(curFields.healthCard || '').trim();
+                                if (hcnVal && !/^([0-9]{4}-?[0-9]{3}-?[0-9]{3}-?[A-Z]{2}|[0-9]{10}[A-Z]{0,2})$/i.test(hcnVal)) {
+                                  details.push({
+                                    label: 'Ontario HCN Format [FORMAT_ADVISORY]',
+                                    entered: hcnVal,
+                                    expected: 'XXXX-XXX-XXX-XX',
+                                  });
+                                }
+                                const dinVal = String(curFields.din || '').trim();
+                                if (dinVal && !/^[0-9]{8}$/.test(dinVal)) {
+                                  details.push({
+                                    label: 'DIN Format [FORMAT_ADVISORY]',
+                                    entered: dinVal,
+                                    expected: '8-digit DIN',
+                                  });
                                 }
 
                                 const report = {
@@ -1587,11 +1720,20 @@ const AppInner: React.FC = () => {
                                   passed: details.length === 0,
                                 } as ReturnType<typeof verifyFieldsAgainstImage>;
                                 setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
-                                if (report.passed) {
-                                  notify('Auto Data Verification PASSED — fields match the Rx image', 'success');
+
+                                if (!hasFreshOcr) {
+                                  notify(
+                                    `Independent re-OCR unavailable (${indepRes?.reason || 'timeout'}); ${details.length} deterministic/intake flag(s)`,
+                                    'warn'
+                                  );
+                                } else if (report.passed) {
+                                  notify(
+                                    `Independent Data Verification PASSED (${indepRes.model || 'vision-verify'})`,
+                                    'success'
+                                  );
                                 } else {
                                   notify(
-                                    `Auto Data Verification FAILED — ${report.details.length} mismatch(es) detected`,
+                                    `Independent Data Verification FAILED — ${details.length} flag(s) detected`,
                                     'error'
                                   );
                                 }

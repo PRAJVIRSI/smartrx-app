@@ -12,6 +12,7 @@
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
     const imageDataUrl = String(body.imageDataUrl || "").trim();
+    const mode = body.mode === "verify" ? "verify" : "extract";
     if (!imageDataUrl.startsWith("data:image/")) {
       return res.status(400).json({ error: "A valid data:image/* URL is required." });
     }
@@ -25,8 +26,12 @@
     const base64Data = imageDataUrl.slice(commaIdx + 1);
     const mimeType = (header.match(/data:([^;]+);base64/i) || [])[1] || "image/png";
 
+    const baseKeys =
+      "Keys: patientName,dob,healthCard,phone,address,prescriberName,licenseNumber,prescriberAddress,prescriberPhone,prescriberFax,drugName,din,sigShort,prescribedQty,refills,dispenseQty,totalQty,daysSupply,interval,serviceDate,writtenDate,expiryDate.";
     const prompt =
-      "Extract ONLY visible text from this Canadian/Ontario Rx image as compact JSON. Use null if missing. Distinguish patient vs prescriber address. Keys: patientName,dob,healthCard,phone,address,prescriberName,licenseNumber,prescriberAddress,prescriberPhone,prescriberFax,drugName,din,sigShort,prescribedQty,refills,dispenseQty,totalQty,daysSupply,interval,serviceDate,writtenDate,expiryDate.";
+      mode === "verify"
+        ? `Independent second-pass audit: re-read ALL visible text (patient demographics, prescriber, drug, SIG, quantities, dates) from this Canadian/Ontario Rx image as compact JSON. Use null if missing. Never copy clinic address into patient address. ${baseKeys}`
+        : `Extract ONLY visible text from this Canadian/Ontario Rx image as compact JSON. Use null if missing. Distinguish patient vs prescriber address. ${baseKeys}`;
 
     const models = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"];
     const deadlineMs = Date.now() + 24000;
@@ -83,7 +88,7 @@
             lastErr = `${model} HTTP ${attempt.status}: ${errText}`;
 
             if (attempt.status === 400 && cfgIdx === 0) {
-              break; // retry same model without thinkingConfig
+              break;
             }
             if (attempt.status === 503 && attemptNum === 0) {
               await new Promise((r) => setTimeout(r, 200));
@@ -129,7 +134,7 @@
       });
     }
 
-    return res.status(200).json({ data, model: modelUsed });
+    return res.status(200).json({ data, model: modelUsed, mode });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Server Vision error." });
   }
