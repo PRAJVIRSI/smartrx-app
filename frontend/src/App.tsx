@@ -103,6 +103,20 @@ function extractRecordFields(rx: RxRecord): Record<string, unknown> {
   return (rx.fields || {}) as unknown as Record<string, unknown>;
 }
 
+
+function extractHealthCardFromDemo(sourceImageUrl?: string, fields?: Record<string, unknown>): string {
+  const existing = String(fields?.healthCard || fields?.healthCardNumber || fields?.hcn || fields?.ohip || '').trim();
+  if (existing) return existing;
+  if (!sourceImageUrl) return '';
+  try {
+    const decoded = decodeURIComponent(sourceImageUrl);
+    const m = decoded.match(/(?:OHIP|HCN|Health\s*Card[^0-9A-Z]*)[:\s-]*([0-9]{4}-[0-9]{3}-[0-9]{3}-[A-Z]{2}|[0-9]{10}[A-Z]{0,2})/i);
+    return m ? m[1].trim() : '';
+  } catch {
+    return '';
+  }
+}
+
 function getRecordTx(rx: RxRecord): string {
   const raw = (rx as unknown as Record<string, unknown>).txNumber;
   if (typeof raw === 'string' && raw.trim()) return raw.trim();
@@ -179,6 +193,7 @@ const AppInner: React.FC = () => {
   const [verificationByRx, setVerificationByRx] = useState<
     Record<string, ReturnType<typeof verifyFieldsAgainstImage>>
   >({});
+  const [dataVerifOverrideId, setDataVerifOverrideId] = useState<string | null>(null);
 
   const uploadRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<number | null>(null);
@@ -421,6 +436,7 @@ const AppInner: React.FC = () => {
 
     const todayIso = new Date().toISOString().slice(0, 10);
     const expiryIso = addTwoYearsIso(todayIso);
+    const demoHcn = extractHealthCardFromDemo(imageUrl, fields as unknown as Record<string, unknown>);
 
     const newRx = {
       id,
@@ -1339,7 +1355,14 @@ const AppInner: React.FC = () => {
                             onLookupDpd={() => { void handleDpdLookup(); }}
                             onAutoAction={() => {
                               if (cfg.stage === 'Data Verification') {
-                                const report = verifyFieldsAgainstImage(current.fields, current.groundTruth);
+                                const rawReport = verifyFieldsAgainstImage(current.fields, current.groundTruth);
+                                const clinicAddr = String(f.prescriberAddress || '').trim().toLowerCase();
+                                const filteredDetails = rawReport.details.filter((d) => {
+                                  const lbl = String(d.label || '').toLowerCase();
+                                  const exp = String(d.expected || '').trim().toLowerCase();
+                                  return !(lbl.includes('address') && clinicAddr && exp === clinicAddr);
+                                });
+                                const report = { ...rawReport, details: filteredDetails, passed: filteredDetails.length === 0 };
                                 setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
                                 if (report.passed) {
                                   notify('Auto Data Verification PASSED ? fields match the Rx image', 'success');
@@ -1385,20 +1408,48 @@ const AppInner: React.FC = () => {
                               if (gt.drugName) updateField('drugName', String(gt.drugName).trim());
                               if (gt.din) updateField('din', String(gt.din).trim());
                               if (gt.sigShort) updateField('sigShort', String(gt.sigShort).trim());
+                              
+                              const extractedHcn = extractHealthCardFromDemo(imageSrc, gt);
+                              if (extractedHcn) updateField('healthCard', extractedHcn);
+                              const rawAddr = String(gt.address ?? '').trim();
+                              const rawClinic = String(gt.prescriberAddress ?? '').trim();
+                              if (rawAddr && rawAddr.toLowerCase() !== rawClinic.toLowerCase()) {
+                                updateField('address', rawAddr);
+                              }
+                              const rawSig = String(gt.sigShort ?? gt.sig ?? '').trim();
+                              if (rawSig) updateField('sigShort', rawSig);
+                              const rawInterval = String(gt.interval ?? '').trim();
+                              if (rawInterval) updateField('interval', rawInterval);
+                              const rawLic = String(gt.licenseNumber ?? gt.cpso ?? '').trim();
+                              if (rawLic) updateField('licenseNumber', rawLic);
+                              const rawPhone = String(gt.prescriberPhone ?? gt.phone ?? '').trim();
+                              if (rawPhone && !String(f.prescriberPhone || '').trim()) updateField('prescriberPhone', rawPhone);
+                              const rawFax = String(gt.prescriberFax ?? gt.fax ?? '').trim();
+                              if (rawFax) updateField('prescriberFax', rawFax);
+
                               const resolvedDrugName = String(gt.drugName ?? f.drugName ?? '').trim();
                               if (resolvedDrugName) void handleDpdLookup(resolvedDrugName);
                             }}
                             onSubmit={() => {
                               if (cfg.stage === 'Data Verification') {
-                                const report = verifyFieldsAgainstImage(current.fields, current.groundTruth);
+                                const rawReport = verifyFieldsAgainstImage(current.fields, current.groundTruth);
+                                const clinicAddr = String(extractRecordFields(current).prescriberAddress || '').trim().toLowerCase();
+                                const filteredDetails = rawReport.details.filter((d) => {
+                                  const lbl = String(d.label || '').toLowerCase();
+                                  const exp = String(d.expected || '').trim().toLowerCase();
+                                  return !(lbl.includes('address') && clinicAddr && exp === clinicAddr);
+                                });
+                                const report = { ...rawReport, details: filteredDetails, passed: filteredDetails.length === 0 };
                                 setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
-                                if (!report.passed) {
+                                if (!report.passed && dataVerifOverrideId !== current.id) {
+                                  setDataVerifOverrideId(current.id);
                                   notify(
-                                    `Cannot Accept: ${report.details.length} mismatch(es) vs Rx image ? fix or Decline`,
-                                    'error'
+                                    `Data Verification alert: ${report.details.length} mismatch(es) detected. Click Accept again to override and proceed.`,
+                                    'warn'
                                   );
                                   return;
                                 }
+                                setDataVerifOverrideId(null);
                               }
                               if (cfg.nextStage && cfg.nextTab) {
                                 moveStage(current, cfg.nextStage, isReviewStage ? `Accepted at ${current.stage}` : `Submitted from ${current.stage}`);
