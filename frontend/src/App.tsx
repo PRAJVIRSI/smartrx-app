@@ -1559,7 +1559,7 @@ const AppInner: React.FC = () => {
                                   { label: 'Prescribed Qty', actual: String(curFields.prescribedQty ?? ''), expected: pickExpected(['prescribedQty']), numeric: true },
                                   { label: 'Refills', actual: String(curFields.refills ?? ''), expected: pickExpected(['refills']), numeric: true },
                                   { label: 'Tx / Dispense Qty', actual: String(curFields.dispenseQty ?? ''), expected: pickExpected(['dispenseQty']), numeric: true },
-                                  { label: 'Total Qty', actual: String(curFields.totalQty ?? ''), expected: pickExpected(['totalQty']), numeric: true },
+                                  { label: 'Total Qty', actual: String(curFields.totalQty ?? '').trim() || String(prescribedQty + prescribedQty * refills), expected: pickExpected(['totalQty']), numeric: true },
                                   { label: 'Days Supply', actual: String(curFields.daysSupply ?? ''), expected: pickExpected(['daysSupply']), numeric: true },
                                   { label: 'Interval', actual: String(curFields.interval || ''), expected: pickExpected(['interval']) },
                                 ];
