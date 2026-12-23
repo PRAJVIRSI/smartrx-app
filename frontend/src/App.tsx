@@ -163,41 +163,22 @@ function reconcilePrescriptionMath(raw: ExtractedRxVision) {
 async function extractPrescriptionWithVision(
   imageDataUrl: string
 ): Promise<{ data: ExtractedRxVision | null; reason?: string }> {
-  const env = (import.meta as unknown as { env?: Record<string, string> }).env || {};
-  const apiKey = String(env.VITE_GEMINI_API_KEY || "").trim();
-  if (!apiKey) return { data: null, reason: "VITE_GEMINI_API_KEY is not set in frontend env." };
   if (!imageDataUrl || !imageDataUrl.startsWith("data:image/")) {
     return { data: null, reason: "No valid image data URL." };
   }
-  const commaIdx = imageDataUrl.indexOf(",");
-  if (commaIdx === -1) return { data: null, reason: "Malformed image data URL." };
-  const header = imageDataUrl.slice(0, commaIdx);
-  const base64Data = imageDataUrl.slice(commaIdx + 1);
-  const mimeType = (header.match(/data:([^;]+);base64/i) || [])[1] || "image/png";
-
-  const prompt = [
-    "Read ONLY what is explicitly visible in this prescription image. Never guess or invent missing values.",
-    "Recognize Ontario/Canadian labels (OHIP, HCN, SCN, Health Card #) and distinguish patient vs prescriber address.",
-    "Return JSON only with keys: patientName, dob, healthCard, phone, address, prescriberName, licenseNumber, prescriberAddress, prescriberPhone, prescriberFax, drugName, din, sigShort, prescribedQty, refills, dispenseQty, totalQty, daysSupply, interval, serviceDate, writtenDate, expiryDate."
-  ].join("\n");
-
-  const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey);
-  const res = await fetch(url, {
+  const res = await fetch("/api/vision-rx", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: base64Data } }] }],
-      generationConfig: { temperature: 0, responseMimeType: "application/json" },
-    }),
+    body: JSON.stringify({ imageDataUrl }),
   });
-  if (!res.ok) return { data: null, reason: "Gemini Vision HTTP " + res.status };
-  const payload = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  const payload = (await res.json().catch(() => ({}))) as {
+    data?: ExtractedRxVision;
+    error?: string;
   };
-  const rawText = String(payload?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
-  if (!rawText) return { data: null, reason: "Empty Vision response." };
-  const cleaned = rawText.replace(new RegExp("^" + String.fromCharCode(96).repeat(3) + "json\\s*", "i"), "").replace(new RegExp(String.fromCharCode(96).repeat(3) + "$", "i"), "").trim();
-  return { data: JSON.parse(cleaned) as ExtractedRxVision };
+  if (!res.ok || !payload?.data) {
+    return { data: null, reason: payload?.error || "Vision API HTTP " + res.status };
+  }
+  return { data: payload.data };
 }
 
 function getRecordTx(rx: RxRecord): string {
