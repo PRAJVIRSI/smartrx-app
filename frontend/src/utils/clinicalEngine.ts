@@ -59,6 +59,13 @@ function calcAgeYears(dob: string): number | null {
   return age;
 }
 
+function parseNumber(val: string): number | null {
+  const m = val.replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function evaluateTherapeuticAppropriateness(rx: RxRecord): ClinicalAlert[] {
   const alerts: ClinicalAlert[] = [];
   const drug = getField(rx, ['drugName']).toLowerCase();
@@ -68,6 +75,9 @@ export function evaluateTherapeuticAppropriateness(rx: RxRecord): ClinicalAlert[
   const sig = getField(rx, ['sigShorthand', 'sigShort', 'sigTranslated']).toLowerCase();
   const dob = getField(rx, ['dob']);
   const age = calcAgeYears(dob);
+
+  const dispenseQty = parseNumber(getField(rx, ['dispenseQty', 'prescribedQty']));
+  const daysSupply = parseNumber(getField(rx, ['daysSupply']));
 
   const profileMedsRaw = getProfileText(rx, 'meds');
   const allergiesRaw = getProfileText(rx, 'allergies');
@@ -80,8 +90,12 @@ export function evaluateTherapeuticAppropriateness(rx: RxRecord): ClinicalAlert[
   const isAtorvastatin = drug.includes('atorvastatin') || drug.includes('lipitor');
   const isMetformin = drug.includes('metformin') || drug.includes('glucophage');
   const isAmoxicillin = drug.includes('amoxicillin');
+  const isWarfarinOrDoac = /warfarin|apixaban|rivaroxaban|dabigatran|edoxaban/.test(drug);
+  const isSsriOrSnri = /sertraline|fluoxetine|paroxetine|citalopram|escitalopram|venlafaxine|duloxetine/.test(drug);
+  const isBenzodiazepineOrZDrug = /lorazepam|diazepam|alprazolam|clonazepam|zolpidem|zopiclone/.test(drug);
+  const isOpioid = /oxycodone|hydromorphone|morphine|codeine|tramadol|fentanyl/.test(drug);
 
-  // 1. Drug-Drug Interaction against patient profile medications
+  // 1. Drug-Drug Interactions against patient profile medications
   if (isAtorvastatin && /clarithromycin|itraconazole|ketoconazole|cyclosporine|gemfibrozil|amiodarone/.test(profileMeds)) {
     alerts.push({
       category: 'Drug-Drug Interaction',
@@ -96,6 +110,30 @@ export function evaluateTherapeuticAppropriateness(rx: RxRecord): ClinicalAlert[
       severity: 'Moderate',
       title: 'Profile Metformin Interaction',
       detail: `Active profile medication may alter metformin clearance (${profileMedsRaw}).`,
+    });
+  }
+  if (isWarfarinOrDoac && /ibuprofen|naproxen|diclofenac|celecoxib|aspirin|asa|clopidogrel/.test(profileMeds)) {
+    alerts.push({
+      category: 'Drug-Drug Interaction',
+      severity: 'High',
+      title: 'Bleeding Risk — Anticoagulant + Antiplatelet/NSAID',
+      detail: `Active profile includes bleeding-risk agent (${profileMedsRaw}).`,
+    });
+  }
+  if (isSsriOrSnri && /tramadol|linezolid|moclobemide|triptan|sumatriptan|maoi/.test(profileMeds)) {
+    alerts.push({
+      category: 'Drug-Drug Interaction',
+      severity: 'High',
+      title: 'Serotonin Toxicity Risk',
+      detail: `Active profile therapy may increase serotonergic risk (${profileMedsRaw}).`,
+    });
+  }
+  if (isOpioid && (isBenzodiazepineOrZDrug || /lorazepam|diazepam|alprazolam|clonazepam|zolpidem|zopiclone/.test(profileMeds))) {
+    alerts.push({
+      category: 'Drug-Drug Interaction',
+      severity: 'High',
+      title: 'CNS / Respiratory Depression Co-Prescribing',
+      detail: 'Concurrent opioid and benzodiazepine/sedative therapy requires high-alert review.',
     });
   }
 
@@ -135,7 +173,7 @@ export function evaluateTherapeuticAppropriateness(rx: RxRecord): ClinicalAlert[
     });
   }
 
-  // 4. Dose Appropriateness by age & condition
+  // 4. Dose Appropriateness by age, condition & supply math
   if (isAtorvastatin && (sig.includes('bid') || sig.includes('twice') || sig.includes('tid') || sig.includes('three times'))) {
     alerts.push({
       category: 'Dose Appropriateness',
@@ -167,6 +205,25 @@ export function evaluateTherapeuticAppropriateness(rx: RxRecord): ClinicalAlert[
       title: 'Pediatric Dose Review',
       detail: `Patient age ${age} yrs: confirm pediatric indication and dosing.`,
     });
+  }
+  if (age !== null && age >= 65 && isBenzodiazepineOrZDrug) {
+    alerts.push({
+      category: 'Dose Appropriateness',
+      severity: 'Moderate',
+      title: 'Older Adult Sedative Caution (Beers)',
+      detail: `Patient age ${age} yrs: benzodiazepines/Z-drugs carry elevated fall and delirium risk.`,
+    });
+  }
+  if (dispenseQty !== null && daysSupply !== null && daysSupply > 0) {
+    const rate = dispenseQty / daysSupply;
+    if (rate > 12) {
+      alerts.push({
+        category: 'Dose Appropriateness',
+        severity: 'Moderate',
+        title: 'High Daily Unit Rate',
+        detail: `Dispense rate is ${rate.toFixed(1)} units/day (${dispenseQty} over ${daysSupply} days); confirm SIG and pack size.`,
+      });
+    }
   }
 
   return alerts;
