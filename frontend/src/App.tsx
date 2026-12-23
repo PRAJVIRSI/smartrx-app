@@ -117,6 +117,89 @@ function extractHealthCardFromDemo(sourceImageUrl?: string, fields?: Record<stri
   }
 }
 
+type ExtractedRxVision = {
+  patientName?: string;
+  dob?: string;
+  healthCard?: string;
+  phone?: string;
+  address?: string;
+  prescriberName?: string;
+  licenseNumber?: string;
+  prescriberAddress?: string;
+  prescriberPhone?: string;
+  prescriberFax?: string;
+  drugName?: string;
+  din?: string;
+  sigShort?: string;
+  prescribedQty?: number | null;
+  refills?: number | null;
+  dispenseQty?: number | null;
+  totalQty?: number | null;
+  daysSupply?: number | null;
+  interval?: string;
+  serviceDate?: string;
+  writtenDate?: string;
+  expiryDate?: string;
+};
+
+function reconcilePrescriptionMath(raw: ExtractedRxVision) {
+  const toNum = (v: unknown): number | null => {
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v;
+    if (typeof v === "string" && v.trim() !== "") {
+      const n = Number(v.replace(/[^0-9.]/g, ""));
+      if (Number.isFinite(n) && n >= 0) return n;
+    }
+    return null;
+  };
+  const prescribedQty = toNum(raw.prescribedQty);
+  const refills = toNum(raw.refills);
+  const dispenseQty = toNum(raw.dispenseQty) ?? (prescribedQty !== null ? prescribedQty : null);
+  const explicitTotalQty = toNum(raw.totalQty);
+  const computedTotalQty = prescribedQty !== null ? prescribedQty * (1 + (refills ?? 0)) : explicitTotalQty;
+  const totalQty = explicitTotalQty !== null && prescribedQty === null ? explicitTotalQty : computedTotalQty;
+  return { prescribedQty, refills, dispenseQty, totalQty, daysSupply: toNum(raw.daysSupply) };
+}
+
+async function extractPrescriptionWithVision(
+  imageDataUrl: string
+): Promise<{ data: ExtractedRxVision | null; reason?: string }> {
+  const env = (import.meta as unknown as { env?: Record<string, string> }).env || {};
+  const apiKey = String(env.VITE_GEMINI_API_KEY || "").trim();
+  if (!apiKey) return { data: null, reason: "VITE_GEMINI_API_KEY is not set in frontend env." };
+  if (!imageDataUrl || !imageDataUrl.startsWith("data:image/")) {
+    return { data: null, reason: "No valid image data URL." };
+  }
+  const commaIdx = imageDataUrl.indexOf(",");
+  if (commaIdx === -1) return { data: null, reason: "Malformed image data URL." };
+  const header = imageDataUrl.slice(0, commaIdx);
+  const base64Data = imageDataUrl.slice(commaIdx + 1);
+  const mimeType = (header.match(/data:([^;]+);base64/i) || [])[1] || "image/png";
+
+  const prompt = [
+    "Read ONLY what is explicitly visible in this prescription image. Never guess or invent missing values.",
+    "Recognize Ontario/Canadian labels (OHIP, HCN, SCN, Health Card #) and distinguish patient vs prescriber address.",
+    "Return JSON only with keys: patientName, dob, healthCard, phone, address, prescriberName, licenseNumber, prescriberAddress, prescriberPhone, prescriberFax, drugName, din, sigShort, prescribedQty, refills, dispenseQty, totalQty, daysSupply, interval, serviceDate, writtenDate, expiryDate."
+  ].join("\n");
+
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey);
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: base64Data } }] }],
+      generationConfig: { temperature: 0, responseMimeType: "application/json" },
+    }),
+  });
+  if (!res.ok) return { data: null, reason: "Gemini Vision HTTP " + res.status };
+  const payload = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const rawText = String(payload?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
+  if (!rawText) return { data: null, reason: "Empty Vision response." };
+  const cleaned = rawText.replace(new RegExp("^" + String.fromCharCode(96).repeat(3) + "json\\s*", "i"), "").replace(new RegExp(String.fromCharCode(96).repeat(3) + "$", "i"), "").trim();
+  return { data: JSON.parse(cleaned) as ExtractedRxVision };
+}
+
 function getRecordTx(rx: RxRecord): string {
   const raw = (rx as unknown as Record<string, unknown>).txNumber;
   if (typeof raw === 'string' && raw.trim()) return raw.trim();
@@ -480,25 +563,88 @@ const AppInner: React.FC = () => {
   };
 
   const handleAutoIntake = (rxId: string) => {
-    setRxList((prev) =>
-      prev.map((item) => {
-        if (item.id !== rxId) return item;
-        const gt = extractRecordFields({ ...item, fields: item.groundTruth } as RxRecord);
-        const cur = extractRecordFields(item);
-        const populated: Record<string, unknown> = {
-          ...cur,
-          patientName: String(gt.patientName ?? '').trim(),
-          dob: String(gt.dob ?? '').trim(),
-          healthCard: String(gt.healthCard ?? '').trim(),
-          address: (String(gt.address ?? '').trim().toLowerCase() === String(gt.prescriberAddress ?? '').trim().toLowerCase() ? '' : String(gt.address ?? '').trim()),
-          phone: String(gt.phone ?? '').trim(),
-        };
-        return { ...item, fields: populated as unknown as RxFields };
-      })
-    );
-    notify('Auto Intake extracted patient details from Rx image', 'success');
-  };
+    const target = rxList.find((r) => r.id === rxId);
+    if (!target) return;
+    const imgUrl = rxImagesById[target.id] || target.sourceImageUrl || "";
+    const gt = extractRecordFields({ ...target, fields: target.groundTruth } as RxRecord);
+    const cur = extractRecordFields(target);
+    const seededMath = reconcilePrescriptionMath(gt as ExtractedRxVision);
+    const cleanStr = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
+    const seeded: Record<string, unknown> = {
+      ...cur,
+      ...(cleanStr(gt.patientName) ? { patientName: cleanStr(gt.patientName) } : {}),
+      ...(cleanStr(gt.dob) ? { dob: cleanStr(gt.dob) } : {}),
+      ...(cleanStr(gt.healthCard) ? { healthCard: cleanStr(gt.healthCard) } : {}),
+      ...(cleanStr(gt.phone) ? { phone: cleanStr(gt.phone) } : {}),
+      ...(cleanStr(gt.address) ? { address: cleanStr(gt.address) } : {}),
+      ...(cleanStr(gt.prescriberName) ? { prescriberName: cleanStr(gt.prescriberName) } : {}),
+      ...(cleanStr(gt.licenseNumber) ? { licenseNumber: cleanStr(gt.licenseNumber) } : {}),
+      ...(cleanStr(gt.prescriberAddress) ? { prescriberAddress: cleanStr(gt.prescriberAddress) } : {}),
+      ...(cleanStr(gt.prescriberPhone) ? { prescriberPhone: cleanStr(gt.prescriberPhone) } : {}),
+      ...(cleanStr(gt.prescriberFax) ? { prescriberFax: cleanStr(gt.prescriberFax) } : {}),
+      ...(cleanStr(gt.drugName) ? { drugName: cleanStr(gt.drugName) } : {}),
+      ...(cleanStr(gt.din) ? { din: cleanStr(gt.din) } : {}),
+      ...(cleanStr(gt.sigShort) ? { sigShort: cleanStr(gt.sigShort) } : {}),
+      ...(seededMath.prescribedQty !== null ? { prescribedQty: seededMath.prescribedQty } : {}),
+      ...(seededMath.refills !== null ? { refills: seededMath.refills } : {}),
+      ...(seededMath.dispenseQty !== null ? { dispenseQty: seededMath.dispenseQty } : {}),
+      ...(seededMath.totalQty !== null ? { totalQty: seededMath.totalQty } : {}),
+      ...(seededMath.daysSupply !== null ? { daysSupply: seededMath.daysSupply } : {}),
+    };
+
+    setRxList((prev) =>
+      prev.map((item) => (item.id === rxId ? ({ ...item, fields: seeded as unknown as RxFields } as unknown as RxRecord) : item))
+    );
+
+    if (!imgUrl) {
+      notify("No Rx image available for Vision extraction.", "warn");
+      return;
+    }
+
+    void extractPrescriptionWithVision(imgUrl).then(({ data, reason }) => {
+      if (!data) {
+        notify("Vision OCR skipped (" + (reason || "no key") + "); kept existing fields without guessing.", "warn");
+        return;
+      }
+      const math = reconcilePrescriptionMath(data);
+      setRxList((prev) =>
+        prev.map((item) => {
+          if (item.id !== rxId) return item;
+          const curItem = extractRecordFields(item);
+          const gtItem = extractRecordFields({ ...item, fields: item.groundTruth } as RxRecord);
+          const merged: Record<string, unknown> = {
+            ...curItem,
+            ...(cleanStr(data.patientName) ? { patientName: cleanStr(data.patientName) } : {}),
+            ...(cleanStr(data.dob) ? { dob: cleanStr(data.dob) } : {}),
+            ...(cleanStr(data.healthCard) ? { healthCard: cleanStr(data.healthCard) } : {}),
+            ...(cleanStr(data.phone) ? { phone: cleanStr(data.phone) } : {}),
+            ...(cleanStr(data.address) ? { address: cleanStr(data.address) } : {}),
+            ...(cleanStr(data.prescriberName) ? { prescriberName: cleanStr(data.prescriberName) } : {}),
+            ...(cleanStr(data.licenseNumber) ? { licenseNumber: cleanStr(data.licenseNumber) } : {}),
+            ...(cleanStr(data.prescriberAddress) ? { prescriberAddress: cleanStr(data.prescriberAddress) } : {}),
+            ...(cleanStr(data.prescriberPhone) ? { prescriberPhone: cleanStr(data.prescriberPhone) } : {}),
+            ...(cleanStr(data.prescriberFax) ? { prescriberFax: cleanStr(data.prescriberFax) } : {}),
+            ...(cleanStr(data.drugName) ? { drugName: cleanStr(data.drugName) } : {}),
+            ...(cleanStr(data.din) ? { din: cleanStr(data.din) } : {}),
+            ...(cleanStr(data.sigShort) ? { sigShort: cleanStr(data.sigShort) } : {}),
+            ...(math.prescribedQty !== null ? { prescribedQty: math.prescribedQty } : {}),
+            ...(math.refills !== null ? { refills: math.refills } : {}),
+            ...(math.dispenseQty !== null ? { dispenseQty: math.dispenseQty } : {}),
+            ...(math.totalQty !== null ? { totalQty: math.totalQty } : {}),
+            ...(math.daysSupply !== null ? { daysSupply: math.daysSupply } : {}),
+            ...(cleanStr(data.interval) ? { interval: cleanStr(data.interval) } : {}),
+          };
+          return {
+            ...item,
+            groundTruth: { ...gtItem, ...merged } as unknown as RxFields,
+            fields: merged as unknown as RxFields,
+          };
+        })
+      );
+      notify("Vision Rx extraction complete.", "success");
+    });
+  };
   const moveStage = (rx: RxRecord, target: WorkflowStage, actionLabel: string) => {
     if (!currentUser) return;
     if (!allowedStages.includes(target)) {
