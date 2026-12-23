@@ -1511,22 +1511,87 @@ const AppInner: React.FC = () => {
                             dpdStatus={dpdStatusById[current.id]}
                             onChange={(key, value) => updateField(key, value)}
                             onLookupDpd={() => { void handleDpdLookup(); }}
-                            onAutoAction={() => {
+                            onAutoAction={async () => {
                               if (cfg.stage === 'Data Verification') {
                                 const rawReport = verifyFieldsAgainstImage(current.fields, current.groundTruth);
+                                const normText = (v: unknown) =>
+                                  String(v ?? '')
+                                    .trim()
+                                    .toLowerCase()
+                                    .replace(/\b(days?|day|mg|mcg|ml|tablets?|capsules?|tabs?|caps?)\b/g, '')
+                                    .replace(/[^a-z0-9]+/g, ' ')
+                                    .trim();
+                                const normNum = (v: unknown) => {
+                                  const m = String(v ?? '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+                                  return m ? String(Number(m[0])) : '';
+                                };
+
+                                const gtRaw = ((current.groundTruth || {}) as unknown) as Record<string, unknown>;
+                                const gtFields = (extractRecordFields({ ...current, fields: current.groundTruth } as RxRecord) as unknown) as Record<string, unknown>;
+                                const curFields = (extractRecordFields(current) as unknown) as Record<string, unknown>;
+                                const imgUrl = rxImagesById[current.id] || current.sourceImageUrl || '';
+                                const cacheKey = imgUrl
+                                  ? imgUrl.length + ':' + imgUrl.slice(0, 128) + ':' + imgUrl.slice(-128)
+                                  : '';
+                                const cachedPromise = cacheKey ? visionCache.get(cacheKey) : undefined;
+                                const cachedRes = cachedPromise ? await cachedPromise.catch(() => null) : null;
+                                const ocr = ((cachedRes?.data || {}) as unknown) as Record<string, unknown>;
+
+                                const pickExpected = (keys: string[]) => {
+                                  for (const k of keys) {
+                                    const v = ocr[k] ?? gtRaw[k] ?? gtFields[k];
+                                    if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+                                  }
+                                  return '';
+                                };
+
+                                const checks: Array<{ label: string; actual: string; expected: string; numeric?: boolean }> = [
+                                  { label: 'Patient Name', actual: String(curFields.patientName || ''), expected: pickExpected(['patientName']) },
+                                  { label: 'DOB', actual: String(curFields.dob || ''), expected: pickExpected(['dob']) },
+                                  { label: 'Patient Address', actual: String(curFields.address || ''), expected: pickExpected(['address']) },
+                                  { label: 'Prescriber Name', actual: String(curFields.prescriberName || ''), expected: pickExpected(['prescriberName']) },
+                                  { label: 'License #', actual: String(curFields.licenseNumber || ''), expected: pickExpected(['licenseNumber']) },
+                                  { label: 'Prescriber Address', actual: String(curFields.prescriberAddress || ''), expected: pickExpected(['prescriberAddress']) },
+                                  { label: 'Prescriber Phone', actual: String(curFields.prescriberPhone || ''), expected: pickExpected(['prescriberPhone']) },
+                                  { label: 'Prescriber Fax', actual: String(curFields.prescriberFax || ''), expected: pickExpected(['prescriberFax']) },
+                                  { label: 'Medication Name', actual: String(curFields.drugName || ''), expected: pickExpected(['drugName']) },
+                                  { label: 'SIG Shorthand', actual: String(curFields.sigShort || ''), expected: pickExpected(['sigShort']) },
+                                  { label: 'Prescribed Qty', actual: String(curFields.prescribedQty ?? ''), expected: pickExpected(['prescribedQty']), numeric: true },
+                                  { label: 'Refills', actual: String(curFields.refills ?? ''), expected: pickExpected(['refills']), numeric: true },
+                                  { label: 'Tx / Dispense Qty', actual: String(curFields.dispenseQty ?? ''), expected: pickExpected(['dispenseQty']), numeric: true },
+                                  { label: 'Total Qty', actual: String(curFields.totalQty ?? ''), expected: pickExpected(['totalQty']), numeric: true },
+                                  { label: 'Days Supply', actual: String(curFields.daysSupply ?? ''), expected: pickExpected(['daysSupply']), numeric: true },
+                                  { label: 'Interval', actual: String(curFields.interval || ''), expected: pickExpected(['interval']) },
+                                ];
+
                                 const clinicAddr = String(f.prescriberAddress || '').trim().toLowerCase();
-                                const filteredDetails = rawReport.details.filter((d) => {
-                                  const lbl = String(d.label || '').toLowerCase();
-                                  const exp = String(d.expected || '').trim().toLowerCase();
-                                  return !(lbl.includes('address') && clinicAddr && exp === clinicAddr);
-                                });
-                                const report = { ...rawReport, details: filteredDetails, passed: filteredDetails.length === 0 };
+                                const details: Array<{ label: string; entered: string; expected: string }> = [];
+                                for (const c of checks) {
+                                  if (!c.expected) continue;
+                                  if (c.label.toLowerCase().includes('address') && clinicAddr && c.expected.trim().toLowerCase() === clinicAddr) {
+                                    continue;
+                                  }
+                                  const ok = c.numeric ? normNum(c.actual) === normNum(c.expected) : normText(c.actual) === normText(c.expected);
+                                  if (!ok) {
+                                    details.push({
+                                      label: c.label,
+                                      entered: c.actual || '(blank)',
+                                      expected: c.expected,
+                                    });
+                                  }
+                                }
+
+                                const report = {
+                                  ...rawReport,
+                                  details,
+                                  passed: details.length === 0,
+                                } as ReturnType<typeof verifyFieldsAgainstImage>;
                                 setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
                                 if (report.passed) {
-                                  notify('Auto Data Verification PASSED ? fields match the Rx image', 'success');
+                                  notify('Auto Data Verification PASSED — fields match the Rx image', 'success');
                                 } else {
                                   notify(
-                                    `Auto Data Verification FAILED ? ${report.details.length} mismatch(es) detected`,
+                                    `Auto Data Verification FAILED — ${report.details.length} mismatch(es) detected`,
                                     'error'
                                   );
                                 }
@@ -1538,7 +1603,7 @@ const AppInner: React.FC = () => {
                                 const hasHigh = alerts.some((a) => a.severity === 'High');
                                 notify(
                                   hasHigh
-                                    ? `Clinical Verification flagged ${alerts.length} alert(s) ? HIGH severity review required`
+                                    ? `Clinical Verification flagged ${alerts.length} alert(s) — HIGH severity review required`
                                     : `Auto Clinical Verification completed (${alerts.length} alert(s))`,
                                   hasHigh ? 'warn' : 'success'
                                 );
@@ -1566,7 +1631,7 @@ const AppInner: React.FC = () => {
                               if (gt.drugName) updateField('drugName', String(gt.drugName).trim());
                               if (gt.din) updateField('din', String(gt.din).trim());
                               if (gt.sigShort) updateField('sigShort', String(gt.sigShort).trim());
-                              
+
                               const extractedHcn = extractHealthCardFromDemo(imageSrc, gt);
                               if (extractedHcn) updateField('healthCard', extractedHcn);
                               const rawAddr = String(gt.address ?? '').trim();
