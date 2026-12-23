@@ -1796,15 +1796,11 @@ const AppInner: React.FC = () => {
                             }}
                             onSubmit={() => {
                               if (cfg.stage === 'Data Verification') {
-                                const rawReport = verifyFieldsAgainstImage(current.fields, current.groundTruth);
-                                const clinicAddr = String(extractRecordFields(current).prescriberAddress || '').trim().toLowerCase();
-                                const filteredDetails = rawReport.details.filter((d) => {
-                                  const lbl = String(d.label || '').toLowerCase();
-                                  const exp = String(d.expected || '').trim().toLowerCase();
-                                  return !(lbl.includes('address') && clinicAddr && exp === clinicAddr);
-                                });
-                                const report = { ...rawReport, details: filteredDetails, passed: filteredDetails.length === 0 };
-                                setVerificationByRx((prev) => ({ ...prev, [current.id]: report }));
+                                const report = verificationByRx[current.id];
+                                if (!report) {
+                                  notify('Run Auto Data Verification before accepting.', 'warn');
+                                  return;
+                                }
                                 if (!report.passed && dataVerifOverrideId !== current.id) {
                                   setDataVerifOverrideId(current.id);
                                   notify(
