@@ -160,16 +160,35 @@ function reconcilePrescriptionMath(raw: ExtractedRxVision) {
   return { prescribedQty, refills, dispenseQty, totalQty, daysSupply: toNum(raw.daysSupply) };
 }
 
+async function compressImageDataUrl(dataUrl: string, maxWidth = 1280, quality = 0.8): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return resolve(dataUrl);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/jpeg", quality));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 async function extractPrescriptionWithVision(
   imageDataUrl: string
 ): Promise<{ data: ExtractedRxVision | null; reason?: string }> {
   if (!imageDataUrl || !imageDataUrl.startsWith("data:image/")) {
     return { data: null, reason: "No valid image data URL." };
   }
+  const compressed = await compressImageDataUrl(imageDataUrl, 1280, 0.8);
   const res = await fetch("/api/vision-rx", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ imageDataUrl }),
+    body: JSON.stringify({ imageDataUrl: compressed }),
   });
   const payload = (await res.json().catch(() => ({}))) as {
     data?: ExtractedRxVision;

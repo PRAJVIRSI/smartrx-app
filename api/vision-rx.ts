@@ -31,7 +31,7 @@
       "Return JSON only with keys: patientName, dob, healthCard, phone, address, prescriberName, licenseNumber, prescriberAddress, prescriberPhone, prescriberFax, drugName, din, sigShort, prescribedQty, refills, dispenseQty, totalQty, daysSupply, interval, serviceDate, writtenDate, expiryDate."
     ].join("\n");
 
-    const models = ["gemini-3.8-flash", "gemini-2.5-flash"];
+    const models = ["gemini-3.6-flash", "gemini-3.8-flash"];
     let gRes: Response | null = null;
     let lastErr = "";
 
@@ -79,4 +79,5 @@
     return res.status(500).json({ error: err?.message || "Server Vision error." });
   }
 }
+
 
