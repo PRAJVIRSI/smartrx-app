@@ -24,6 +24,31 @@ function getField(rx: RxRecord, keys: string[]): string {
   return '';
 }
 
+function getProfileText(rx: RxRecord, kind: 'meds' | 'allergies' | 'renal'): string {
+  const rec = rx as unknown as Record<string, unknown>;
+  const profile = (rec.patientProfile || {}) as Record<string, unknown>;
+
+  if (kind === 'meds') {
+    const fromField = getField(rx, ['existingMedications', 'profileMedications', 'medications']);
+    if (fromField) return fromField;
+    const active = profile.activeMeds;
+    if (Array.isArray(active)) return active.map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+    return String(active || '').trim();
+  }
+
+  if (kind === 'allergies') {
+    const fromField = getField(rx, ['allergies', 'drugAllergies']);
+    if (fromField) return fromField;
+    const allergies = profile.allergies;
+    if (Array.isArray(allergies)) return allergies.map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+    return String(allergies || '').trim();
+  }
+
+  const fromField = getField(rx, ['conditions', 'medicalConditions', 'diagnosis']);
+  if (fromField) return fromField;
+  return String(profile.renalNote || '').trim();
+}
+
 function calcAgeYears(dob: string): number | null {
   const parsed = new Date(dob);
   if (Number.isNaN(parsed.getTime())) return null;
@@ -37,14 +62,16 @@ function calcAgeYears(dob: string): number | null {
 export function evaluateTherapeuticAppropriateness(rx: RxRecord): ClinicalAlert[] {
   const alerts: ClinicalAlert[] = [];
   const drug = getField(rx, ['drugName']).toLowerCase();
-  const strength = getField(rx, ['strength']).toLowerCase();
+  const rawStrength = getField(rx, ['strength']).toLowerCase();
+  const embeddedStrength = (drug.match(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml)\b/gi) || []).join(' ').toLowerCase();
+  const strength = `${rawStrength} ${embeddedStrength}`.trim();
   const sig = getField(rx, ['sigShorthand', 'sigShort', 'sigTranslated']).toLowerCase();
   const dob = getField(rx, ['dob']);
   const age = calcAgeYears(dob);
 
-  const profileMedsRaw = getField(rx, ['existingMedications', 'profileMedications', 'medications']);
-  const allergiesRaw = getField(rx, ['allergies', 'drugAllergies']);
-  const conditionsRaw = getField(rx, ['conditions', 'medicalConditions', 'diagnosis']);
+  const profileMedsRaw = getProfileText(rx, 'meds');
+  const allergiesRaw = getProfileText(rx, 'allergies');
+  const conditionsRaw = getProfileText(rx, 'renal');
 
   const profileMeds = profileMedsRaw.toLowerCase();
   const allergies = allergiesRaw.toLowerCase();
@@ -80,7 +107,7 @@ export function evaluateTherapeuticAppropriateness(rx: RxRecord): ClinicalAlert[
       title: 'Beta-Lactam Allergy / Cross-Reactivity',
       detail: `Patient allergy profile lists "${allergiesRaw}".`,
     });
-  } else if (allergies && drug && allergies.includes(drug.split(/\s+/)[0])) {
+  } else if (allergies && !allergies.includes('nkda') && drug && allergies.includes(drug.split(/\s+/)[0])) {
     alerts.push({
       category: 'Allergy / Cross-Reactivity',
       severity: 'High',
@@ -91,7 +118,7 @@ export function evaluateTherapeuticAppropriateness(rx: RxRecord): ClinicalAlert[
 
   // 3. Duplicate Therapy against patient profile
   const drugToken = drug.split(/\s+/)[0];
-  if (drugToken && profileMeds.includes(drugToken)) {
+  if (drugToken && drugToken.length >= 4 && profileMeds.includes(drugToken)) {
     alerts.push({
       category: 'Duplicate Therapy',
       severity: 'High',
