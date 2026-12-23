@@ -31,22 +31,37 @@
       "Return JSON only with keys: patientName, dob, healthCard, phone, address, prescriberName, licenseNumber, prescriberAddress, prescriberPhone, prescriberFax, drugName, din, sigShort, prescribedQty, refills, dispenseQty, totalQty, daysSupply, interval, serviceDate, writtenDate, expiryDate."
     ].join("\n");
 
-    const url =
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" +
-      encodeURIComponent(apiKey);
+    const models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+    let gRes: Response | null = null;
+    let lastErr = "";
 
-    const gRes = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: base64Data } }] }],
-        generationConfig: { temperature: 0, responseMimeType: "application/json" },
-      }),
-    });
+    for (const model of models) {
+      const url =
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=` +
+        encodeURIComponent(apiKey);
 
-    if (!gRes.ok) {
-      const errText = await gRes.text();
-      return res.status(502).json({ error: "Gemini Vision HTTP " + gRes.status, detail: errText.slice(0, 300) });
+      const attempt = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: base64Data } }] }],
+          generationConfig: { temperature: 0, responseMimeType: "application/json" },
+        }),
+      });
+
+      if (attempt.ok) {
+        gRes = attempt;
+        break;
+      }
+
+      lastErr = `${model} HTTP ${attempt.status}: ${(await attempt.text()).slice(0, 200)}`;
+      if (attempt.status !== 404) {
+        return res.status(502).json({ error: `Gemini Vision HTTP ${attempt.status}`, detail: lastErr });
+      }
+    }
+
+    if (!gRes) {
+      return res.status(502).json({ error: "Gemini Vision HTTP 404 (no available model)", detail: lastErr });
     }
 
     const payload: any = await gRes.json();
