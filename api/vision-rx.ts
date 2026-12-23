@@ -33,6 +33,7 @@
 
     const models = ["gemini-3.6-flash", "gemini-3.8-flash"];
     let gRes: Response | null = null;
+    let modelUsed = "";
     let lastErr = "";
 
     for (const model of models) {
@@ -45,12 +46,17 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: base64Data } }] }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json" },
+          generationConfig: {
+            temperature: 0,
+            responseMimeType: "application/json",
+            thinkingConfig: { thinkingBudget: 0 },
+          },
         }),
       });
 
       if (attempt.ok) {
         gRes = attempt;
+        modelUsed = model;
         break;
       }
 
@@ -74,10 +80,8 @@
       .trim();
 
     const data = JSON.parse(cleaned);
-    return res.status(200).json({ data });
+    return res.status(200).json({ data, model: modelUsed });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Server Vision error." });
   }
 }
-
-
