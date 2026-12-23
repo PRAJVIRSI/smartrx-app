@@ -634,13 +634,18 @@ const AppInner: React.FC = () => {
             ...(math.daysSupply !== null ? { daysSupply: math.daysSupply } : {}),
             ...(cleanStr(data.interval) ? { interval: cleanStr(data.interval) } : {}),
           };
+          const normAddr = (v: unknown) => String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+          const clinicNorm = normAddr(fullExtracted.prescriberAddress || gtItem.prescriberAddress || curItem.prescriberAddress);
+          const candidatePatAddr = cleanStr(data.address);
+          const candidateNorm = normAddr(candidatePatAddr);
+          const isClinicLeak = Boolean(candidateNorm && clinicNorm && (candidateNorm === clinicNorm || clinicNorm.includes(candidateNorm) || candidateNorm.includes(clinicNorm)));
           const intakeOnly: Record<string, unknown> = {
             ...curItem,
             ...(cleanStr(data.patientName) ? { patientName: cleanStr(data.patientName) } : {}),
             ...(cleanStr(data.dob) ? { dob: cleanStr(data.dob) } : {}),
             ...(cleanStr(data.healthCard) ? { healthCard: cleanStr(data.healthCard) } : {}),
             ...(cleanStr(data.phone) ? { phone: cleanStr(data.phone) } : {}),
-            ...(cleanStr(data.address) ? { address: cleanStr(data.address) } : {}),
+            ...(candidatePatAddr && !isClinicLeak ? { address: candidatePatAddr } : { address: "" }),
           };
           return {
             ...item,
@@ -1140,7 +1145,7 @@ const AppInner: React.FC = () => {
                 prescribedQty: pQty,
                 refills: Number(rf.refills ?? 0) || 0,
                 dispenseQty: Number(rf.dispenseQty ?? pQty) || 0,
-                daysSupply: Number(rf.daysSupply ?? 30) || 30,
+                daysSupply: Number(rf.daysSupply ?? 0) || 0,
                 interval: String(rf.interval || ''),
                 prescriberName: String(rf.prescriberName || ''),
                 licenseNumber: String(rf.licenseNumber || ''),
@@ -1493,7 +1498,7 @@ const AppInner: React.FC = () => {
                               prescribedQty,
                               refills,
                               dispenseQty: Number(f.dispenseQty) || prescribedQty,
-                              daysSupply: Number(f.daysSupply) || 30,
+                              daysSupply: Number(f.daysSupply) || 0,
                               interval: String(f.interval || ''),
                               serviceDate: String(f.serviceDate || new Date().toISOString().slice(0, 10)),
                               writtenDate: String(f.writtenDate || new Date().toISOString().slice(0, 10)),
