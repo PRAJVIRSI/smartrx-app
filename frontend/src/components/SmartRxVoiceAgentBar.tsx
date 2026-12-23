@@ -640,86 +640,203 @@ export const SmartRxVoiceAgentBar: React.FC<SmartRxVoiceAgentBarProps> = ({
         </div>
       </div>
 
-      <div className="p-4 space-y-3 bg-slate-50/50">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void runAgentTurn(inputText);
-            setInputText('');
-          }}
-          className="flex flex-col sm:flex-row gap-2"
-        >
-          <button
-            type="button"
-            onClick={toggleCallSession}
-            disabled={!speechSupported}
-            className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-              isSessionActive
-                ? 'bg-rose-600 text-white'
-                : speechSupported
-                ? 'bg-emerald-700 text-white hover:bg-emerald-800'
-                : 'bg-slate-200 text-slate-500 cursor-not-allowed'
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
-            {isSessionActive ? 'Stop Call' : 'Talk to Agent'}
-          </button>
+      <div className="p-4 bg-slate-50/60">
+        <div className="flex flex-col sm:flex-row gap-4 items-stretch">
+          {/* Left Column: Prominent Talk to Agent button + Interactive AI Robot Avatar */}
+          <div className="flex sm:flex-col items-center justify-between gap-2.5 sm:w-[168px] shrink-0">
+            <button
+              type="button"
+              onClick={toggleCallSession}
+              disabled={!speechSupported}
+              className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-bold tracking-wide shadow-sm transition-all cursor-pointer ${
+                isSessionActive
+                  ? 'bg-rose-600 text-white hover:bg-rose-700 ring-2 ring-rose-300/70'
+                  : speechSupported
+                  ? 'bg-emerald-700 text-white hover:bg-emerald-800 shadow-emerald-900/15'
+                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              <span
+                className={`w-2.5 h-2.5 rounded-full bg-current ${
+                  isSessionActive ? 'animate-ping' : 'animate-pulse'
+                }`}
+              />
+              {isSessionActive ? 'Stop Call' : 'Talk to Agent'}
+            </button>
 
-          <input
-            type="text"
-            value={interimText || inputText}
-            onChange={(e) => {
-              setInterimText('');
-              setInputText(e.target.value);
-            }}
-            placeholder='Talk naturally, say "Hey SmartRx" (with Wake Word On), or say "open Intake" / "okay bye"...'
-            className="flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-700"
-          />
-
-          <button
-            type="submit"
-            disabled={isThinking}
-            className="rounded-xl bg-[#111c19] text-white px-4 py-2 text-xs font-semibold hover:bg-emerald-900 disabled:opacity-60 transition-colors cursor-pointer"
-          >
-            {isThinking ? 'Thinking...' : 'Send'}
-          </button>
-
-
-        </form>
-
-        {wakeWordEnabled && lastHeard && (
-          <div className="text-[11px] text-slate-500 px-1">
-            Heard: <span className="font-medium text-slate-700">{lastHeard}</span>
-          </div>
-        )}
-
-        {latestResponse && (
-          <div
-            className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-              latestResponse.speaker === 'RPh Escalation'
-                ? 'bg-amber-50 border-amber-200 text-amber-950'
-                : 'bg-white border-slate-200 text-slate-800'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2 mb-0.5">
-              <span className="font-semibold uppercase tracking-wider text-[10px] text-slate-500">
-                {latestResponse.speaker}
-              </span>
-              {latestResponse.stageAction && (
-                <span className="text-[10px] font-medium text-emerald-800">
-                  Opened: {latestResponse.stageAction}
-                </span>
+            <button
+              type="button"
+              onClick={toggleCallSession}
+              disabled={!speechSupported}
+              title={isSessionActive ? 'Stop voice call' : 'Tap to talk to SmartRx Agent'}
+              className={`group relative w-full sm:flex-1 min-h-[96px] rounded-2xl border-2 flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer overflow-hidden ${
+                escalatedToRph
+                  ? 'bg-amber-950/95 border-amber-400 shadow-md shadow-amber-500/20'
+                  : isSpeaking
+                  ? 'bg-[#111c19] border-amber-400/80 shadow-md shadow-amber-400/20'
+                  : isSessionActive
+                  ? 'bg-[#111c19] border-emerald-400 shadow-md shadow-emerald-500/25'
+                  : 'bg-[#111c19] border-emerald-800/70 hover:border-emerald-400/80 hover:shadow-md'
+              }`}
+            >
+              {(isSessionActive || isSpeaking || escalatedToRph) && (
+                <span
+                  className={`absolute w-16 h-16 rounded-full animate-ping opacity-20 ${
+                    escalatedToRph
+                      ? 'bg-amber-400'
+                      : isSpeaking
+                      ? 'bg-amber-300'
+                      : 'bg-emerald-400'
+                  }`}
+                />
               )}
-            </div>
-            <p>{latestResponse.text}</p>
+
+              <svg
+                viewBox="0 0 64 64"
+                className={`relative z-10 w-12 h-12 transition-transform duration-300 group-hover:scale-105 ${
+                  isSpeaking ? 'animate-pulse' : ''
+                }`}
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <line
+                  x1="32"
+                  y1="8"
+                  x2="32"
+                  y2="16"
+                  stroke={escalatedToRph ? '#fbbf24' : '#34d399'}
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
+                <circle
+                  cx="32"
+                  cy="7"
+                  r="3.5"
+                  fill={escalatedToRph ? '#fbbf24' : isSpeaking ? '#fcd34d' : '#34d399'}
+                />
+                <rect x="7" y="26" width="5" height="12" rx="2.5" fill={escalatedToRph ? '#f59e0b' : '#10b981'} />
+                <rect x="52" y="26" width="5" height="12" rx="2.5" fill={escalatedToRph ? '#f59e0b' : '#10b981'} />
+                <rect
+                  x="13"
+                  y="16"
+                  width="38"
+                  height="30"
+                  rx="10"
+                  fill="#0f2922"
+                  stroke={escalatedToRph ? '#fbbf24' : isSpeaking ? '#fcd34d' : '#34d399'}
+                  strokeWidth="2.5"
+                />
+                <rect x="19" y="23" width="26" height="13" rx="6.5" fill="#071511" />
+                <circle
+                  cx="26"
+                  cy="29.5"
+                  r="3"
+                  fill={escalatedToRph ? '#fbbf24' : isSpeaking ? '#fcd34d' : '#6ee7b7'}
+                />
+                <circle
+                  cx="38"
+                  cy="29.5"
+                  r="3"
+                  fill={escalatedToRph ? '#fbbf24' : isSpeaking ? '#fcd34d' : '#6ee7b7'}
+                />
+                <path
+                  d={isSpeaking ? 'M25 40.5 Q32 44.5 39 40.5' : 'M26 40.5 H38'}
+                  stroke={escalatedToRph ? '#fbbf24' : '#34d399'}
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M28 53 H36 M32 49 V57"
+                  stroke={escalatedToRph ? '#fbbf24' : '#34d399'}
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                />
+              </svg>
+
+              <span
+                className={`relative z-10 text-[10px] font-semibold uppercase tracking-wider ${
+                  escalatedToRph
+                    ? 'text-amber-200'
+                    : isSpeaking
+                    ? 'text-amber-200'
+                    : isSessionActive
+                    ? 'text-emerald-300'
+                    : 'text-slate-300 group-hover:text-emerald-200'
+                }`}
+              >
+                {escalatedToRph
+                  ? 'RPh Needed'
+                  : isSpeaking
+                  ? 'Speaking...'
+                  : isThinking
+                  ? 'Thinking...'
+                  : isSessionActive
+                  ? 'Listening...'
+                  : 'Tap to Speak'}
+              </span>
+            </button>
           </div>
-        )}
+
+          {/* Right Column: Input + Send + Response Panel */}
+          <div className="flex-1 flex flex-col justify-between gap-3 min-w-0">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runAgentTurn(inputText);
+                setInputText('');
+              }}
+              className="flex flex-col sm:flex-row gap-2"
+            >
+              <input
+                type="text"
+                value={interimText || inputText}
+                onChange={(e) => {
+                  setInterimText('');
+                  setInputText(e.target.value);
+                }}
+                placeholder='Talk naturally, say "Hey SmartRx" (with Wake Word On), or say "open Intake" / "okay bye"...'
+                className="flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/10"
+              />
+
+              <button
+                type="submit"
+                disabled={isThinking}
+                className="rounded-xl bg-[#111c19] text-white px-5 py-2.5 text-xs font-semibold hover:bg-emerald-900 disabled:opacity-60 transition-colors cursor-pointer shrink-0"
+              >
+                {isThinking ? 'Thinking...' : 'Send'}
+              </button>
+            </form>
+
+            {wakeWordEnabled && lastHeard && (
+              <div className="text-[11px] text-slate-500 px-1 -mt-1">
+                Heard: <span className="font-medium text-slate-700">{lastHeard}</span>
+              </div>
+            )}
+
+            {latestResponse && (
+              <div
+                className={`flex-1 rounded-xl border px-4 py-3 text-xs flex flex-col justify-center ${
+                  latestResponse.speaker === 'RPh Escalation'
+                    ? 'bg-amber-50 border-amber-200 text-amber-950'
+                    : 'bg-white border-slate-200 text-slate-800'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-semibold uppercase tracking-wider text-[10px] text-slate-500">
+                    {latestResponse.speaker}
+                  </span>
+                  {latestResponse.stageAction && (
+                    <span className="text-[10px] font-medium text-emerald-800">
+                      Opened: {latestResponse.stageAction}
+                    </span>
+                  )}
+                </div>
+                <p className="leading-relaxed">{latestResponse.text}</p>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     </section>
   );
 };
-
-
-
-
-
