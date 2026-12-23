@@ -28,7 +28,7 @@
     const prompt =
       "Extract ONLY visible text from this Canadian/Ontario Rx image as compact JSON. Use null if missing. Distinguish patient vs prescriber address. Keys: patientName,dob,healthCard,phone,address,prescriberName,licenseNumber,prescriberAddress,prescriberPhone,prescriberFax,drugName,din,sigShort,prescribedQty,refills,dispenseQty,totalQty,daysSupply,interval,serviceDate,writtenDate,expiryDate.";
 
-    const models = ["gemini-3.6-flash", "gemini-3.8-flash"];
+    const models = ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-2.5-flash"];
     let gRes: Response | null = null;
     let modelUsed = "";
     let lastErr = "";
@@ -38,27 +38,38 @@
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=` +
         encodeURIComponent(apiKey);
 
-      const attempt = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: base64Data } }] }],
-          generationConfig: {
-            temperature: 0,
-            maxOutputTokens: 450,
-            responseMimeType: "application/json",
-            thinkingConfig: { thinkingBudget: 0 },
-          },
-        }),
-      });
+      for (let attemptNum = 0; attemptNum < 2; attemptNum++) {
+        const attempt = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: base64Data } }] }],
+            generationConfig: {
+              temperature: 0,
+              maxOutputTokens: 450,
+              responseMimeType: "application/json",
+              thinkingConfig: { thinkingBudget: 0 },
+            },
+          }),
+        });
 
-      if (attempt.ok) {
-        gRes = attempt;
-        modelUsed = model;
+        if (attempt.ok) {
+          gRes = attempt;
+          modelUsed = model;
+          break;
+        }
+
+        const errText = (await attempt.text()).slice(0, 200);
+        lastErr = `${model} HTTP ${attempt.status}: ${errText}`;
+
+        if (attempt.status === 503 && attemptNum === 0) {
+          await new Promise((r) => setTimeout(r, 350));
+          continue;
+        }
         break;
       }
 
-      lastErr = `${model} HTTP ${attempt.status}: ${(await attempt.text()).slice(0, 200)}`;
+      if (gRes) break;
     }
 
     if (!gRes) {
