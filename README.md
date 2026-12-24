@@ -1,6 +1,6 @@
-﻿# SmartRx v2
+﻿# SmartRx v2 (v2.0.1)
 
-An enterprise **Pharmacy Workflow Console** with a live **AI Voice Assistant**, modeled on real-world Ontario community pharmacy operations—built with **React 18 (TypeScript)**, **FastAPI (Python 3.12)**, **Gemini API (`/api/agent`)**, and automated **Playwright + pytest** QA suites.
+An enterprise **Pharmacy Workflow Console** with a live **AI Voice Assistant**, modeled on real-world Ontario community pharmacy operations—built with **React 18 (TypeScript)**, **FastAPI (Python 3.12)**, **PostgreSQL 16**, **Gemini API (`/api/agent`)**, and automated **Playwright + pytest** QA suites.
 
 **[Launch Live Demo ->](https://smartrx-one.vercel.app)**  
 `https://smartrx-one.vercel.app`
@@ -13,8 +13,9 @@ An enterprise **Pharmacy Workflow Console** with a live **AI Voice Assistant**, 
 Having worked full-time as a Pharmacy Assistant in Toronto, I built SmartRx v2 to mirror actual dispensing workflows—from promise-time intake queues and OHIP/HCN validation to preventing prescriber details from bleeding into patient records, while strictly enforcing Ontario **Pharmacy Assistant vs. Pharmacist (RPh)** scope boundaries inside an AI-assisted workflow.
 
 ## Key Features
-- **End-to-End Role-Based Workflow:** Multi-stage queue spanning *Intake -> Data Entry -> Data Verification -> Clinical Verification -> Adjudication -> Filling -> Product Check -> Pickup -> Counselling -> Audit*.
+- **End-to-End Role-Based Workflow:** Multi-stage queue spanning *Intake -> Data Entry -> Adjudication (with Clear Adjudication gate & optional note/intervention code) -> Data Verification -> Clinical Verification -> Filling -> Product Check -> Pickup -> Counselling -> Audit*.
 - **Direct Stage Routing:** Dashboard rows and matrix links route straight to each prescription's active workflow stage instead of resetting to Intake.
+- **Second-Pass OCR & Clinical Verification:** Independent verification gate with audit logging to prevent unreviewed prescriptions or stale-state approvals from advancing.
 - **Live AI Voice Assistant (`SmartRxVoiceAgentBar`):**
   - **Two-Column Command Center:** Prominent **Talk to Agent** button paired with an interactive, clickable SVG AI robot avatar featuring state-based glow rings (emerald when idle/listening, amber when speaking or escalating to an RPh).
   - **Hands-Free Wake Word & Natural End-Call Detection:** Expanded regex matching for daily natural wake phrases (*"Hey SmartRx"*, *"Hi Agent"*, *"Okay SmartRx"*) and call-ending phrases (*"okay bye"*, *"bye bye"*, *"see you later"*, *"that's all"*, *"hang up"*).
@@ -44,7 +45,7 @@ Browser (React 18 + TS + Tailwind CSS + Web Speech API)
 ## Tech Stack
 - **Frontend:** React 18, TypeScript, Tailwind CSS, Vite (hosted on Vercel)
 - **Voice & AI:** Web Speech API (`SpeechRecognition` / `SpeechSynthesis`), Gemini API via serverless `/api/agent`
-- **Backend:** FastAPI, Python 3.12
+- **Backend & Data:** FastAPI, Python 3.12, PostgreSQL 16
 - **QA & Automation:** Playwright, pytest, GitHub Actions
 
 ## Local Setup
