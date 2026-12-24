@@ -597,7 +597,7 @@ const AppInner: React.FC = () => {
     setRxImagesById((prev) => ({ ...prev, [id]: imageUrl }));
     setSelectedId(id);
     recordAudit(txNumber, 'Intake', `Loaded Demo Prescription ${demoNum}`, `${txNumber} queued in Intake`);
-    notify(`Loaded Demo Prescription ${demoNum} (${txNumber}) — click Auto Intake to populate`, 'success');
+    notify(`Loaded Demo Prescription ${demoNum} (${txNumber}) â€” click Auto Intake to populate`, 'success');
   };
 
   const handleAutoIntake = (rxId: string) => {
@@ -719,7 +719,7 @@ const AppInner: React.FC = () => {
       )
     );
     recordAudit(getRecordTx(rx), target, actionLabel, `Moved to ${target}`);
-    notify(`${actionLabel} — moved to ${target}`, 'success');
+    notify(`${actionLabel} â€” moved to ${target}`, 'success');
   };
 
   const handleCompletePickup = (rx: RxRecord) => {
@@ -788,7 +788,7 @@ const AppInner: React.FC = () => {
                 <div>
                   <p className="font-bold text-[#182422]">{u.fullName}</p>
                   <p className="text-[11px] text-[#5c6d67]">
-                    {u.role} · user: <span className="font-mono">{u.username}</span>
+                    {u.role} Â· user: <span className="font-mono">{u.username}</span>
                   </p>
                 </div>
                 <span className="rounded bg-[#1f6b5b] px-2.5 py-1 font-semibold text-white">Enter</span>
@@ -875,7 +875,7 @@ const AppInner: React.FC = () => {
         <div className="whitespace-nowrap text-xs">
           <span className="font-bold text-white">SmartRx v2</span>
           <span className="ml-2 text-[#98cfc4]">
-            {currentUser.fullName} · {currentUser.role}
+            {currentUser.fullName} Â· {currentUser.role}
           </span>
         </div>
         <div className="flex w-full items-center justify-between gap-2 overflow-x-auto whitespace-nowrap">
@@ -1535,7 +1535,7 @@ const AppInner: React.FC = () => {
                                         'Adjudication Cleared',
                                         code ? 'Code/note: ' + code : 'Cleared for Data Verification'
                                       );
-                                      notify('Adjudication cleared — you can now submit to Data Verification.', 'success');
+                                      notify('Adjudication cleared â€” you can now submit to Data Verification.', 'success');
                                     }
                                   }}
                                   className={GREEN_BTN}
@@ -1789,7 +1789,7 @@ const AppInner: React.FC = () => {
                                   );
                                 } else {
                                   notify(
-                                    `Independent Data Verification FAILED — ${details.length} flag(s) detected`,
+                                    `Independent Data Verification FAILED â€” ${details.length} flag(s) detected`,
                                     'error'
                                   );
                                 }
@@ -1801,7 +1801,7 @@ const AppInner: React.FC = () => {
                                 const hasHigh = alerts.some((a) => a.severity === 'High');
                                 notify(
                                   hasHigh
-                                    ? `Clinical Verification flagged ${alerts.length} alert(s) — HIGH severity review required`
+                                    ? `Clinical Verification flagged ${alerts.length} alert(s) â€” HIGH severity review required`
                                     : `Auto Clinical Verification completed (${alerts.length} alert(s))`,
                                   hasHigh ? 'warn' : 'success'
                                 );
@@ -1951,8 +1951,8 @@ const AppInner: React.FC = () => {
                                     }
                                   >
                                     <option value="">Select resolution...</option>
-                                    <option value="Prescriber consulted — therapy confirmed appropriate">Prescriber consulted — therapy confirmed appropriate</option>
-                                    <option value="Patient counseled — monitoring plan in place">Patient counseled — monitoring plan in place</option>
+                                    <option value="Prescriber consulted â€” therapy confirmed appropriate">Prescriber consulted â€” therapy confirmed appropriate</option>
+                                    <option value="Patient counseled â€” monitoring plan in place">Patient counseled â€” monitoring plan in place</option>
                                     <option value="Dose/interval adjusted with prescriber approval">Dose/interval adjusted with prescriber approval</option>
                                     <option value="Held for clarification / refill authorization">Held for clarification / refill authorization</option>
                                   </select>
@@ -2083,7 +2083,7 @@ const AppInner: React.FC = () => {
                       <td className="px-3.5 py-2 font-bold">{u.fullName}</td>
                       <td className="px-3.5 py-2 font-mono">{u.username}</td>
                       <td className="px-3.5 py-2 font-semibold text-[#144a3e]">{u.role}</td>
-                      <td className="px-3.5 py-2 text-[#5c6d67]">{u.licenseNumber ?? '—'}</td>
+                      <td className="px-3.5 py-2 text-[#5c6d67]">{u.licenseNumber ?? 'â€”'}</td>
                       <td className="px-3.5 py-2 font-mono">{u.pin}</td>
                     </tr>
                   ))}
@@ -2098,7 +2098,7 @@ const AppInner: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-lg space-y-3 rounded-2xl bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#182422]">Scan Rx — Camera</h3>
+              <h3 className="text-sm font-bold text-[#182422]">Scan Rx â€” Camera</h3>
               <button
                 type="button"
                 onClick={() => {
@@ -2170,7 +2170,7 @@ const AppInner: React.FC = () => {
           <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                {promiseTimeModal.mode} Rx — Promise Time
+                {promiseTimeModal.mode} Rx â€” Promise Time
               </div>
               <h3 className="text-lg font-bold text-slate-900">Set Pickup Promise Time</h3>
               <p className="mt-1 text-xs text-slate-500">
@@ -2188,7 +2188,7 @@ const AppInner: React.FC = () => {
             <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
               <span>Parsed target:</span>
               <span className="font-semibold">
-                {parsePromiseTime(promiseTimeInput).code} — {parsePromiseTime(promiseTimeInput).label}
+                {parsePromiseTime(promiseTimeInput).code} â€” {parsePromiseTime(promiseTimeInput).label}
               </span>
             </div>
             <div className="flex justify-end gap-2 pt-1">
