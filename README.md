@@ -1,14 +1,20 @@
-﻿# SmartRx v2.0.1
+# SmartRx v2.0.1
 
-An enterprise **Pharmacy Workflow Console** with a live **AI Voice Assistant**, modeled on real-world Ontario community pharmacy operations—built with **React 18 (TypeScript)**, **FastAPI (Python 3.12)**, **PostgreSQL 16**, **HL7 FHIR R4 / JSON Schema validation**, **Gemini API (`/api/agent`)**, and automated **Playwright + pytest** QA suites.
+An **AI-automated Pharmacy Workflow Console** and **Voice/Agent Orchestration System**, modeled on real-world Ontario community pharmacy operations—built with **React 18 (TypeScript)**, **FastAPI (Python 3.12)**, **PostgreSQL 16**, **HL7 FHIR R4 / JSON Schema validation**, **Gemini API (`/api/agent`)**, and automated **Playwright + pytest** verification suites.
 
 **[Launch Live Demo ->](https://smartrx-one.vercel.app)**  
 `https://smartrx-one.vercel.app`
 
 > **Legacy Notice:** The original Streamlit v1 prototype (`https://smartrxapp.streamlit.app`) has been retired. The root `app.py` serves a lightweight redirect card pointing visitors from older links directly to SmartRx v2.0.1 on Vercel.
 
+## Automation Highlights
+- **Guardrailed AI Agent Routing (`/api/agent`):** Serverless Gemini integration with retry/backoff, model fallback, and role-based scope boundaries that automate Pharmacy Assistant intake tasks while escalating pharmacist-only clinical decisions, dosing/interaction questions, and verbal prescriptions.
+- **Hands-Free Voice Automation (`SmartRxVoiceAgentBar`):** Wake-word detection, browser voice locking, echo filtering, and `sessionStorage` persistence across stage transitions.
+- **Automated Intake & Validation Pipelines:** Direct stage routing from dashboard rows, second-pass OCR/verification gates with audit logs, and strict `groundTruth` + HL7 FHIR R4 / JSON Schema checks to prevent prescriber-to-patient data bleed.
+- **Regression & CI Verification:** Automated Playwright E2E checks (`tests/qa/e2e/`) and pytest API/RBAC/state-machine suites (`tests/qa/api/`) wired into GitHub Actions.
+
 ## Why I Built This
-Having worked full-time as a Pharmacy Assistant in Toronto, I built SmartRx v2.0.1 to mirror actual dispensing workflows—from promise-time intake queues and OHIP/HCN validation to preventing prescriber details from bleeding into patient records, while strictly enforcing Ontario **Pharmacy Assistant vs. Pharmacist (RPh)** scope boundaries inside an AI-assisted workflow.
+Having worked in Toronto community pharmacy operations, I built SmartRx v2.0.1 to replace manual queue friction—from promise-time intake and OHIP/HCN checks to audit-ready handoffs—while respecting Ontario **Pharmacy Assistant vs. Pharmacist (RPh)** scope limits inside an automated workflow.
 
 ## Key Features
 - **End-to-End Role-Based Workflow:** Multi-stage queue spanning *Intake -> Data Entry -> Adjudication (with Clear Adjudication gate & optional note/intervention code) -> Data Verification -> Clinical Verification -> Filling -> Product Check -> Pickup -> Counselling -> Audit*.
